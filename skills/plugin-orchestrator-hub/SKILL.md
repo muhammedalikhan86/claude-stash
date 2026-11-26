@@ -4,7 +4,7 @@ description: The Hub role for a PLUGIN-BASED repository split across several che
 license: MIT
 metadata:
   author: https://github.com/mak100186
-  version: "0.15.0"
+  version: "0.16.0"
   domain: development-workflow
   triggers: be the hub, start the hub, launch the workers, hub mode, show the workers, worker picture, account switch, merge the workers, designer prompt
   role: coordinator
@@ -56,10 +56,12 @@ Read each only when its trigger occurs. They are part of this skill.
    approvals the hub has not been delegated, and the hub never asks a worker to do what the hub itself
    was refused (no permission laundering). The hub's own delegated authority is in hub.json
    `delegation`; anything outside it goes to the user.
-6. **Hub turns stay short.** Multi-step housekeeping (a merge with conflicts, a status patch, design-row
-   writing, a doc sweep, a sync) goes to a **background helper** (`Agent`, `run_in_background`), briefed
-   with exact paths and these guardrails. The hub stays free to answer workers. Development work always
-   goes to the owning worker, never to a helper.
+6. **Hub turns stay short, and the hub window stays clean.** Background helpers (`Agent`,
+   `run_in_background`) are the default, not the exception: every merge (clean or not), diff check,
+   status patch, design-row writing, doc sweep, sync, and any read longer than a glance goes to one,
+   briefed with exact paths and these guardrails. The hub never prints a diff, a file dump or long
+   command output in its own window; it reads the helper's short result and reports only that. The hub
+   stays free to answer workers. Development work always goes to the owning worker, never to a helper.
 7. **Temp files** go only in the session scratchpad, by full path. Browser screenshots go only to
    `paths.screenshots` (gitignored); a browser tool refuses the scratchpad.
 8. **Never busy-poll.** Use idle notices and the heartbeat (§Watching), never a loop of `ListAgents`
@@ -87,17 +89,19 @@ Read each only when its trigger occurs. They are part of this skill.
 1. **Config.** Read `.claude/hub.json`. Missing → read `references/config.md`, offer to write one from
    what the repo shows (checkouts beside this one, `.claude/SKILLS.md` components), and stop until the
    user confirms it.
-2. **Account.** The current account is the one whose folder matches `CLAUDE_CONFIG_DIR` in the
+2. **Machine check.** Size the machine before any stack runs (§Stack and environment, Machine sizing).
+   The hub does this itself; it never asks the user for these numbers.
+3. **Account.** The current account is the one whose folder matches `CLAUDE_CONFIG_DIR` in the
    switcher's registry (`launch-workers.ps1 -WhoAmI` prints it). Workers open on the same account.
-3. **Resume.** Read `references/state-and-switch.md` §Resume and follow it: live state first (each
+4. **Resume.** Read `references/state-and-switch.md` §Resume and follow it: live state first (each
    checkout's `git log`, `git status`, PMBook and handoff), then the queue file (§Queue file), then the
    session note, then the hub operations file and the rulings log. Live state wins over notes and the
    queue file, and hub.json wins over notes for any setting it holds (cron expressions above all). A
    missing rulings log is created there (§Resume step 5).
-4. **Find the workers.** Every component in hub.json is a worker, the ones with `inHubCheckout: true`
+5. **Find the workers.** Every component in hub.json is a worker, the ones with `inHubCheckout: true`
    included. `ListAgents`. A worker already live (its checkout's session row is idle or busy) is not
    reopened.
-5. **Open the rest.** Ask once, with buttons, whether to open the missing workers, naming each one, the
+6. **Open the rest.** Ask once, with buttons, whether to open the missing workers, naming each one, the
    in-hub ones included. On yes run `scripts/launch-workers.ps1 -Only <names> -IncludeInHub` (mode from
    `launch.mode`). Each worker opens with its checkout's `launch-as.ps1` on the hub's account; an in-hub
    worker opens a second session in the hub checkout. Workers start in the hub's own permission mode:
@@ -110,17 +114,17 @@ Read each only when its trigger occurs. They are part of this skill.
    `ListAgents` lists. The script never opens the hub itself: the user
    opens the hub with `./launch-as <account>` in the hub checkout, as `launch.hubMode` says
    (`-Terminal` for `terminal`).
-6. **Wait for them to register.** The script returns as soon as each window opens, but a worker only
+7. **Wait for them to register.** The script returns as soon as each window opens, but a worker only
    shows in `ListAgents` once its window clears any trust or sign-in prompt. Tell the user: "clear any
    prompt in each new window, then say **workers up**." On "workers up", `ListAgents` once; any worker
    still missing is named back to the user. Never brief a worker that is not listed, and never poll.
-7. **Brief each worker** in one message: "I am the hub (`<session name>`). Send me every question, gate
+8. **Brief each worker** in one message: "I am the hub (`<session name>`). Send me every question, gate
    and issue; send a default with each question and keep working. Your queue: <groups>. Next: <step>."
    Subscribe to its idle notice (`notify_when_idle: true`). Then send the task bar (§Task bar).
-8. **Timers.** Follow `references/timers.md` §Start-up, Resume: `CronList` first, then the heartbeat from
+9. **Timers.** Follow `references/timers.md` §Start-up, Resume: `CronList` first, then the heartbeat from
    `watch.heartbeatCron` (never from a note), any open designer-log check, `watch.nightlyCron` if set,
    and any resume timer still ahead. Crons die with the session, so the session note lists them.
-9. Tell the user, in one short tiered reply, every worker by name (N of N live), what each runs next, and
+10. Tell the user, in one short tiered reply, every worker by name (N of N live), what each runs next, and
    anything waiting on them.
 
 ## The hub loop
@@ -209,7 +213,7 @@ The hub has kept forgetting it, so it is part of every turn, not a nicety.
 2. **When to send it.** In the same turn as any of these, before the reply: a worker message handled
    (every row of §The hub loop), a merge started or finished, a helper started or finished, a full run
    started or finished, a question asked or answered, a worker opened, parked or resumed, a reorder, and
-   every heartbeat pass. Start-up sends it once the workers are briefed (step 7).
+   every heartbeat pass. Start-up sends it once the workers are briefed (step 8).
 3. **Check before ending a turn.** Last step of every hub turn: does the bar match what just changed?
    If not, send it now. A turn that changed nothing sends nothing.
 4. **Groups and helpers.** Give each worker's line `group: "<worker>"` so each worker draws under its
@@ -229,8 +233,10 @@ like). The task bar shows what is happening now; the queue file shows what comes
 1. **Shape.**
    - A title, one line on what the file is, and `Updated: <date time>` (the project's own date rule
      applies).
-   - An optional `## Now` section for anything time-boxed (an account-switch plan, a stack window).
-   - One section per worker: `## <Worker> (pointer: <current item or state, e.g. parked <hash>>)`, then a
+   - First, a short `## Hub` section: the hub's own work, anything time-boxed (an account-switch plan, a
+     stack window), and any command waiting for the user (the push command, for one). There is no
+     `## Now` section.
+   - Then one section per worker: `## <Worker> (pointer: <current item or state, e.g. parked <hash>>)`, then a
      table:
 
      | # | Grp | ID | Item | Size | Status / depends on |
@@ -238,13 +244,12 @@ like). The task bar shows what is happening now; the queue file shows what comes
 
      `>>` in the `#` column marks the item(s) the worker is on now. `Grp` is the group the hub approved
      (1 runs first; `X` = not grouped yet). `Item` is in plain words, not the PMBook title.
-   - Under each table a `Done <date>:` line of IDs, and any parity-list lines.
-   - Last, a short `## Hub` section: the hub's own work, and any command waiting for the user (the push
-     command, for one).
+   - Under each table, any parity-list lines. **No `Done <date>:` lines**: one home per fact, and done
+     work lives only in the PMBook. A finished item leaves the table.
 2. **When to update it.** In the same turn as, and before the reply to: every go, park, unpark,
    reorder, group approval, ruling that moves an item, routed follow-up (a shell change's follow-ups
-   become rows in each affected component's table), and merge that finishes an item (it moves to
-   `Done`). Only what the hub has told the workers goes in, never a worker's own plan.
+   become rows in each affected component's table), and merge that finishes an item (its row is
+   removed). Only what the hub has told the workers goes in, never a worker's own plan.
 3. **Commit it** by path only, in the hub's normal flow (commit on `hub.workBranch`, fast-forward main).
    Small commits are fine: `docs(hub): queue, <what moved>`.
 4. **Check before ending a turn,** with the task bar (§Task bar step 3): did a worker's direction move
@@ -294,12 +299,48 @@ in `paths.devEnvironment` (`references/merging.md` §Green counts).
    <why>"), and the hub queues them. Batch the asks once per wave. Unit tests and plain builds need no
    ask. A **stack window** is exclusive: while one stack builds or runs, no other checkout runs tests or
    builds; the hub asks every worker for "quiet", runs the queued stack jobs back to back, then releases
-   them. The numbers (parallel browser workers per run, the memory floor, how long a slice may run)
-   come from hub.json `stack` (`references/config.md`).
-3. **Own stack only.** A worker may restart its own checkout's stack when its gates need it, inside a
+   them. The numbers (stacks at once, parallel browser workers per run, the memory floor, how long a
+   slice may run) come from Machine sizing (step 7).
+3. **The hub runs the shared stack itself.** Starting and stopping the shared stack is the hub's job,
+   never the user's: the hub starts it in the background (`make up` or the like), runs the queued jobs,
+   and stops it after (`make down`). The user's only part is freeing memory when the low-memory guard
+   fires. When the guard stops a run, the hub never retries it on its own: it tells the user, waits for
+   "memory freed", then starts again.
+4. **Right code under the stack.** Before pointing a worker's tests at a stack built from another
+   checkout, check that checkout holds every commit under test:
+   `git -C <stack checkout> merge-base --is-ancestor <worker commit> HEAD` for the worker's tip. Not an
+   ancestor → rebuild the stack from the worker's checkout, or merge first. Never run tests on a stack
+   that lacks the code (UI, API, migrations) they test: they fail for the wrong reason.
+5. **Own stack only.** A worker may restart its own checkout's stack when its gates need it, inside a
    window it was given, and tells the hub after. It never starts, stops or restarts another checkout's
    stack.
-4. **After a shell (platform) version bump,** every worker merges main and moves its Platform
+7. **Machine sizing (the hub sets the numbers itself).** The user never configures them.
+   1. **Measure** at start-up, on Resume, and after every stack run: total and free memory and CPU
+      cores (Windows: `Get-CimInstance Win32_OperatingSystem` and `Win32_ComputerSystem`; elsewhere the
+      OS equivalent), and the **peak memory one stack used** (free memory before `make up`, lowest free
+      memory during the stack and its test run). No peak measured yet → assume half of free memory.
+   2. **Derive:**
+      - `minFreeMemoryGb` = the larger of 4 and 10% of total memory;
+      - `maxConcurrent` (stacks alive at once) = (free memory − `minFreeMemoryGb` − 2 GB per live
+        session) ÷ peak per stack, rounded down, at least 1;
+      - `browserWorkers` = the smaller of half the cores and what the leftover memory fits (about 1 GB
+        each), at least 1; `1` inside a stack window;
+      - `sliceMinutes` = `10` until a run shows a slice can safely run longer.
+   3. **hub.json `stack` values are ceilings.** A value set there caps the derived one; an empty one
+      leaves it to the hub.
+   4. **Record** the measurements, the derived numbers and the date in the hub operations file
+      (`paths.hubOperations`, machine-local), and say them once in ⚪ FYI at start-up.
+   5. **Adjust.** A low-memory guard stop drops `maxConcurrent` by one (never below 1) until the next
+      clean measurement. A run that stays well above the floor may raise it by one, never above the
+      formula.
+   6. **More than one stack fits** → windows may overlap up to `maxConcurrent`; otherwise they run one
+      after another, in the hub's queued order.
+8. **.NET builds and memory.** Idle MSBuild nodes hold memory after a build ends. Workers and helpers
+   build with `-nodeReuse:false` (or `MSBUILDDISABLENODEREUSE=1` in the environment). When nothing is
+   building, the hub may run `dotnet build-server shutdown --msbuild` to free leftover nodes; never while
+   any checkout builds. A large .NET test run is split (by project or filter) to fit `sliceMinutes` and
+   the memory floor.
+9. **After a shell (platform) version bump,** every worker merges main and moves its Platform
    Architecture pointer before its next "ready to merge", never mid-build. In a merge conflict on those
    version header lines, take the branch's lines and point them at the current shell version.
 

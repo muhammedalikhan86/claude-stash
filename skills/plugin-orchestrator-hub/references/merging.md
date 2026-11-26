@@ -21,6 +21,10 @@ git status --porcelain                     # every path you did not write this t
 # 1. Fetch (no -q: a quiet run has lost FETCH_HEAD before)
 git fetch <checkout> <branch>
 
+# 1b. Is this what the worker reported? (<hash> = the hash in its "ready to merge" message)
+git merge-base --is-ancestor <hash> FETCH_HEAD; echo rc=$?          # 0 = it contains the hash
+git log --oneline <hash>..FETCH_HEAD                                # anything newer than the report
+
 # 2. Conflicts?
 git merge-tree --write-tree HEAD FETCH_HEAD >/dev/null; echo rc=$?     # 0 clean, 1 conflict
 
@@ -28,6 +32,10 @@ git merge-tree --write-tree HEAD FETCH_HEAD >/dev/null; echo rc=$?     # 0 clean
 git merge-tree --write-tree --name-only HEAD FETCH_HEAD | tail -n +2
 ```
 
+3b. **Merge the reported hash.** The fetched tip can be newer than the hash the worker reported (a
+   main merge on top, a commit made since). Merge the reported hash, or, when the tip is newer, merge
+   the tip only if it contains the hash (1b rc=0) and every extra commit in 1b is expected (a merge of
+   main, a follow-up the worker named). Otherwise ask the worker before merging.
 4. **Scope check.** Every changed path must sit under that component's `roots` or match a
    `merge.ruledExceptions` entry. Anything else: stop, ask the worker why, and do not merge until it is
    explained or removed. (Use the merge-tree list, not a three-dot diff: once a branch has merged main

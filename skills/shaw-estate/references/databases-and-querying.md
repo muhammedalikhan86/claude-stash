@@ -21,7 +21,9 @@ guess. It is never an app's production identity (`app-identity-and-sql.md`).
 
 1. **Server:** `idb_ag.shawstock.com.au,4433` (`@@SERVERNAME` is `SIC1DB1.shawstock.com.au\IDB`), an
    availability-group listener, not a single node. **Login:** `DatabaseReader`, SQL authentication,
-   read-only, not sysadmin.
+   read-only, not sysadmin. **It cannot see server-level facts** such as which databases are members
+   of the `IDB_AG` availability group: an empty answer there means "cannot see", not "not there". Never
+   report "not in IDB_AG" (or any other server-level fact) from this login; ask Muhammed.
 2. **Connection strings, the `sqlcmd` line and the password** are in `~/.claude/rules/shaw-db.md`,
    not here: that file lives only on each user's machine; this skill is shared.
 3. **Databases it can read:** `DataWarehouse`, `PowerBI`, `ShawCentral`, `FeeDisclosure`, `IS`, plus

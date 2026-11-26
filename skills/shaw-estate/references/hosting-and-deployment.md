@@ -30,7 +30,7 @@ All under `%USERPROFILE%\source\repos\shaw-plugin-dashboard\docs\` (read `main`,
 | DEP-6 | Angular `environment.prod.ts` sets `apiBaseUrl: '/api/<api-slug>'` through `fileReplacements`. No runtime `config.json`. |
 | DEP-7 | Front end: lint, test, then `ng build --configuration production --base-href /<AppFolder>/`; copy the standard rewrite `Web.config`. |
 | DEP-8 | Each API has its own "No Managed Code" pool with one worker. Identity is the firm service account (gMSA), never ApplicationPoolIdentity. Windows auth on. Registered in `SP_GETCONFIGURATION` — **not for new work** (below). |
-| DEP-9 | Secrets come out of the deployed appsettings once the repo is pushed. |
+| DEP-9 | Service secrets live in the tracked `appsettings` and ship with the deploy, as PhoenixV3 does. A deploy never sets a secret by hand on the server (ruling 2026-11-26; this replaces "secrets come out of the deployed appsettings"). |
 | DEP-10 | Release labels Alpha / Beta / Version x.x, recorded in `docs/releases.md`. |
 
 **Hosts and paths:**

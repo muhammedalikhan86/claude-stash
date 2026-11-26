@@ -8,6 +8,21 @@ Components in `status.excludeComponents` stay out of every figure.
 raised (the orchestrator's *Sized and on the PMBook the moment it is raised*), so the page is counted
 from the PMBooks, never from numbers in a worker's message.
 
+## "Update the status" means all of it
+
+"Update the status", and every worker merge, means every one of these, in one go:
+
+1. **Live check**: each checkout's live state (log, status, PMBook) first.
+2. **Hub queue**: the queue file (`SKILL.md` §Queue file) matches what the workers were told.
+3. **Status JSON**: `status.file` in the status repo, patched as below.
+4. **Queue copy**: the status repo's copy of the queue file (`queue.md` beside `status.file`), copied
+   from the hub's queue file.
+5. **Pushed**: commit both in the status repo and push, when `push.statusRepo` is `true`.
+
+**Page layout** (fixed 2026-11-26): no Now section; the Hub section first; separate UAT and Prod tabs;
+a User Acceptance Testing bucket for items built and waiting on the business to accept them. The patch
+keeps this shape; it never adds a Now section back.
+
 ## When
 
 After every merge to main that moves a PMBook (items raised, resized, done or fixed, withdrawn), and when
@@ -44,8 +59,9 @@ change in done points since the last patch feeds the velocity series and rates.
 
 Try `python -I scripts/pmbook_points.py <hub checkout>` to see the counts and the unsized rows alone.
 
-Then, in the status repo: `git add <status.file>`, `git commit -m "status: <log line>"`, and
-`git push origin <its branch>` only when `push.statusRepo` is `true`.
+Then, in the status repo: copy the hub's queue file over its `queue.md`, `git add <status.file> queue.md`,
+`git commit -m "status: <log line>"`, and `git push origin <its branch>` only when `push.statusRepo` is
+`true`.
 
 ## What the file must hold
 

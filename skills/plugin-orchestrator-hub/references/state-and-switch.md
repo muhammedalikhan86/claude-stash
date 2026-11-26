@@ -50,7 +50,7 @@ Newest day at the bottom. A worker that meets a question checks this file before
    first (`ListAgents`), `CronList`, then the heartbeat from hub.json `watch.heartbeatCron`; from the
    session note, the designer-log check and each usage-limit resume timer whose reset + 5 minutes is
    still ahead (one already past → resume those workers now instead).
-7. Carry on from Start-up step 4 in `SKILL.md`.
+7. Carry on from Start-up step 5 in `SKILL.md`.
 
 ## Account switch
 

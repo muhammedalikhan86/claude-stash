@@ -14,7 +14,7 @@ An artboard is a **specification**: where it and the code disagree, the code is 
 repo's design README says otherwise.
 
 **Bindings used** (`references/design-files.md` §Bindings): `design-directory`, `artboards-directory`,
-`design-rows-directory`, `design-rounds-directory`, `design-source`, `artboard-server`,
+`design-rows-directory`, `design-rounds-directory`, `design-source`, `page-map`, `artboard-server`,
 `design-validate-command`, `design-row-tests`, `design-post-sync`, `ui-contract`. A missing
 `design-source` is asked for once (it cannot be guessed). For any other missing one, **look in the
 repo first** — the root `CLAUDE.md`, the run skill (`.claude/skills/run-app/`), the design README, and the
@@ -60,7 +60,12 @@ layout. Never move anything without the user's yes.
 2. **Read what the round claims.** List the design source's files (Artifact: `action:"list"`,
    `scope:"files"` on the `design-source` URL), then read the designer's change logs
    (`<root>/docs/<page>-changes.md`, as `brief.md` tells the designer to keep them). They say which
-   row IDs were built and flag anything "Not done". Note files that are new, gone, or large.
+   row IDs were built and flag anything "Not done". Note files that are new, gone, or large. Match
+   designer pages to repo boards by `page-map` if bound, else by file name.
+   **A page in the repo with no file at the source is gone.** Delete its repo board only if the change
+   log marks its row Built or the page removed, together with its index entries (canvas file, README
+   rows) and any page-to-folder map (`page-map` included). Otherwise report it and keep the board.
+   Never let a test-read board vanish unannounced.
 3. **Fetch each changed file**, change logs included. Artifact: `action:"read"` with `paths` (up to 256
    per call; pass only `url`, `paths` and optionally `out_dir`, no `prompt`). Each file is saved to disk
    and the result says where. Strip the source's root prefix (e.g. `project/`) to get the board path.
@@ -70,7 +75,8 @@ layout. Never move anything without the user's yes.
    change logs go to `<artboards-directory>/changes/` (old layout: see **Old layout** above). Keep each file's line endings. Apply the
    mechanical changes the design README lists (e.g. design-system paths), and never let a staff email
    address in. Print which files changed and which were identical. Boards are never edited by hand.
-5. **Check references.** Every `src`, `href` and `import` in the synced pages resolves. Pages that
+5. **Check references.** Every `src`, `href`, `import` and `<dc-import name>` target in the synced
+   pages resolves. Pages that
    link to each other by bare file name must be siblings.
 6. **Serve the boards** with `artboard-server`, in the background, and check it answers. Unbound and
    not in the design README → `python -m http.server <port> --bind 127.0.0.1` from the artboards

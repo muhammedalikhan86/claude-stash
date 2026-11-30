@@ -123,6 +123,7 @@ check, the files to open, and the change-log instruction from brief.md, restated
 | `design-rows-directory` | `./docs/design/rows` (plugin: `/{component}`) | the ledgers |
 | `design-rounds-directory` | `./docs/design/rounds` | the round files |
 | `design-source` | — | where the designer works: an Artifact URL plus its root (`project/`), or a design project id |
+| `page-map` | — (match by file name) | optional: designer page to repo board, where the names or folders differ (e.g. `project/Overview.html` → `artboards/portal/overview.html`); a removed page leaves the map too |
 | `artboard-server` | — | command and port that serve the boards |
 | `design-validate-command` | — | tests run against the boards after a sync |
 | `design-row-tests` | — | how a row is tied to a test: tag, skip marker, any known-differences list |

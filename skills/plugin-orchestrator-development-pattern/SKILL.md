@@ -4,7 +4,7 @@ description: Multi-agent development orchestrator for a PLUGIN-BASED repository 
 license: MIT
 metadata:
   author: https://github.com/mak100186
-  version: "1.29.0"
+  version: "1.30.0"
   forked-from: "orchestrator-development-pattern@2.9.0 (2026-09-10)"
   domain: development-workflow
   triggers: implement, build, develop, orchestrate, start development, run orchestrator, orchestrate a fix, run the orchestrator on this bug, run a spike, spike this, P0, hotfix
@@ -212,9 +212,20 @@ When the repo has `.claude/hub.json` and a live hub session (`hub.sessionName`),
 10. **Design row IDs come from the hub.** Before writing any design row, ask the hub for its IDs
    ("row IDs: `<letter>` × `<count>`, for `<item>`") and use exactly those. Never take the next number
    from your own rows file: another worker may already hold it on its branch.
-11. **Tiered testing: the hub alone decides the entire suite.** A worker's gate is `affected` by
-   default, `component` at most (Step 2.0), never `full` unless the hub orders it ("run full before
-   merge: <why>"). The affected command is hub.json `testing.affectedCommand` (this component's
+11. **Tiered testing: the hub sets the tier, and alone decides the entire suite.** The hub's go
+   carries `Test scope: <affected|component|full>`; that is this run's tier. Widen to `component` only on
+   a Step 2.0 component-wide trigger, and say so in the announcement below. With no tier in the go, the
+   gate is `affected` by default, `component` at most (Step 2.0), never `full` unless the hub orders it
+   ("run full before merge: <why>"). **`affected` is per change:** the item's changed specs, the test
+   classes covering the changed files and the scenarios tagged with its IDs. When the affected command
+   runs every test of the component whatever changed, it is really `component`: say so in the
+   announcement, so the hub can weigh it.
+   **Announce before Integration** (Step 2.0, last step): send the hub "Integration: <tier>, ~N min
+   (<command>), waiting on it: <what you know waits on this merge, or nothing known>". N is your best
+   estimate from earlier runs (`docs/metrics` or the last gate log), not a guess at zero. Start the run;
+   when the hub answers "downscope: affected — <why>", stop the run at once and restart at that tier;
+   "after merge" means send "ready to merge" on the green affected proof, and the hub runs the wider
+   tier after the merge. The affected command is hub.json `testing.affectedCommand` (this component's
    `testAffected` overrides it), e.g. `npx nx affected -t test --base=origin/main`, its own `.slnx`, and
    its own business tests by project (`npm run test:business -- --project=<component>`); with neither
    set, Step 0.2's `Test (affected)`. Never a base of plain `main` (a worker checkout has no local main)
@@ -959,6 +970,11 @@ and every change that could reach another component is flagged to the one who de
 Write the result into the Platform Profile as `Test scope: <affected|component|full> — <command> —
 <reason>` and, when a trigger fired, `Full suite: suggested — <trigger> (sent to <hub|user>)`; print
 both. Put both lines in the 🏁 summary and, under a hub, in the "ready to merge" message.
+
+**Under a hub, the tier in the hub's go wins** (§Working under a hub item 11), and the last step of 2.0 is
+the announcement: "Integration: <tier>, ~N min (<command>), waiting on it: <x>". Then Step 2.1 starts at
+once; a "downscope" or "after merge" answer from the hub, read at the next tool round, stops the run and
+changes the tier as item 11 says.
 
 ### Step 2.1 — Invoke Integration Agent
 

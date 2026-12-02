@@ -4,7 +4,7 @@ description: The Hub role for a PLUGIN-BASED repository split across several che
 license: MIT
 metadata:
   author: https://github.com/mak100186
-  version: "0.18.0"
+  version: "0.19.0"
   domain: development-workflow
   triggers: be the hub, start the hub, launch the workers, hub mode, show the workers, worker picture, account switch, merge the workers, designer prompt
   role: coordinator
@@ -16,6 +16,10 @@ hooks:
       hooks:
         - type: command
           command: "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Hub dispatch check: did this message give a worker work (a go, a group, a routed item, a job such as a sync)? Then its queue row must be written and committed in this same turn, before you reply. No row = not sent (SKILL.md, The hub loop).\"}}'"
+    - matcher: "Bash|PowerShell"
+      hooks:
+        - type: command
+          command: 'python -I "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/plugin-orchestrator-hub/scripts/status_hooks.py" alert'
 ---
 
 # Plugin Orchestrator Hub
@@ -78,8 +82,10 @@ Read each only when its trigger occurs. They are part of this skill.
    `paths.screenshots` (gitignored); a browser tool refuses the scratchpad.
 8. **Never busy-poll.** Use idle notices and the heartbeat (§Watching), never a loop of `ListAgents`
    or "are you done?" messages.
-9. **Only the hub decides the entire test suite** (§Testing). Workers run only the tests their change
-   impacts, at most their component's; the hub never tells a worker "just run everything".
+9. **The hub sets every worker's test tier and alone decides the entire suite** (§Testing). Every go
+   carries a tier; workers run only the tests their change impacts, at most their component's; the hub
+   never tells a worker "just run everything", and never lets a slow gate stand between a waiting user
+   and a merge that a green `affected` proof already decides.
 10. **The task bar is updated every turn that changes it** (§Task bar). Never end a turn with a stale
    bar.
 11. **Work goes out in logical groups, finalized as a group.** A group is one worker run: develop every
@@ -157,6 +163,13 @@ the status page. The skill's PostToolUse hook on `SendMessage` reminds the hub a
 active from when this skill is invoked until `/clear` or `/resume`, so invoke the skill again after
 either.
 
+**A failed status publish is never silent.** The status hooks run in the background, so their failures
+used to go unseen. Now: the commit prints "STATUS NOT PUBLISHED" when `status.precheck` fails; a failed
+background publish leaves `.git/status-autopublish.failed`; and the skill's PostToolUse hook on Bash and
+PowerShell puts that failure into the hub's context after every command until a publish succeeds. When it
+appears, the hub fixes the cause and republishes before anything else, and tells the user only if it
+cannot (`references/status-page.md` §The status hooks).
+
 | Message | Hub does | Tell the user? |
 |---|---|---|
 | Question with a default | Answer from settled rules (rulings log, board, PMBook, ADRs, hub.json). None applies and it is the user's call → ask the user, reply "holding your default until <user> answers" | Only if it went to the user |
@@ -165,6 +178,7 @@ either.
 | A worker starting or finishing items one at a time (one item per run, or a finalize per item) | Stop it at its next safe point and regroup its queue (Guardrail 11), unless the item is urgent | No |
 | Gate (Reviewer PASS etc.) | Approve within `delegation`; else ask the user | Only if it went to the user |
 | "Committed, ready to merge" | Merge (`references/merging.md`), green counts, status patch, wake any worker waiting on it, then in helpers the strict after-group disparity check (`references/priorities-and-groups.md`) and, when §Testing decides one is needed, the full test run (`references/merging.md` §Full run after merge) | Milestone line only |
+| "Integration: <tier>, ~N min, waiting on it: <x>" | Answer at once by §Testing items 2-3: "go", "downscope: affected — <why>", or "after merge"; a check timer when N ≥ 20 and something waits | Yes, in 🟡, when the user is the one waiting |
 | "Full suite: suggested — <why>" (alone or in a ready-to-merge message) | Decide by §Testing: run it after the merge, order "run full before merge: <why>", or record "not needed — <why>" in the rulings log | Only if a full run goes red |
 | Design row IDs request | Hand them out (`references/designer-loop.md` §Row IDs) | No |
 | Item for another component | Route it to the owner, pass the new ID back, note the dependency | No |
@@ -174,7 +188,8 @@ either.
 
 **Every ruling** the hub makes or relays goes into the rulings log (`paths.rulingsLog`) in the same turn:
 date, who ruled (user or hub), the rule in one line, which items it touched. Workers and the next hub
-follow that file.
+follow that file. **Times come from the machine clock** (`date +%H:%M`, or `Get-Date -Format HH:mm`),
+read when the line is written, never estimated, so the log stays in order.
 
 ## Talking to the user
 
@@ -270,6 +285,8 @@ like). The task bar shows what is happening now; the queue file shows what comes
      | # | Grp | ID | Item | Size | Status / depends on |
      |---|---|---|---|---|---|
 
+     The test tier the hub set for each group (§Testing item 1) goes in the Status cell of the group's
+     first row (`tier: affected`).
      `>>` in the `#` column marks the item(s) the worker is on now. `Grp` is the group the hub approved
      (1 runs first; `X` = not grouped yet). `Item` is in plain words, not the PMBook title.
    - Under each table, any parity-list lines. **No `Done <date>:` lines**: one home per fact, and done
@@ -293,27 +310,60 @@ like). The task bar shows what is happening now; the queue file shows what comes
 7. **Missing file** → create it at start-up from live state and the PMBook queues, commit it, and tell
    the user in ⚪ FYI.
 
-## Testing: the hub alone decides the entire suite
+## Testing: the hub sets the tier, and alone decides the entire suite
 
-Workers run only the tests their change impacts (`affected`), widening to their component's tests
-(`component`) only on a component-wide impact. They never decide the entire suite; **the hub does**,
-per change. Each "ready to merge" message carries `Test scope: <affected|component> — <why>` and
-`Full suite: not needed | suggested — <why>`.
+Three tiers, cheapest first:
 
-1. **Run the entire suite** (after the merge, `references/merging.md` §Full run after merge) when any of
+| Tier | Runs | Command |
+|---|---|---|
+| `affected` | Only what this change touches: the changed specs, the test classes covering the changed files, the business scenarios tagged with the item IDs | `testing.affectedCommand` (placeholders `{component}`, `{items}`) |
+| `component` | Every test of the component | `testing.componentCommand` |
+| `full` | Every suite | `testing.fullCommand` |
+
+**`affected` must be per change, not per component.** A command that runs every test of the component
+whatever changed is the `component` tier under another name; a 1-point fix then costs what an 8-point
+group costs. hub.json says so in `testing.affectedCommand`'s note, and the hub raises a project item to
+build a real per-change command (by changed files and `@<item-id>` tags) when the one it has is not.
+
+1. **The tier goes out with every go.** Each go message and each queue row carries `Test scope:
+   <affected|component|full>`. Rule of thumb: an item of 2 points or less touching no shared or contract
+   file → `affected`; a group → `affected`, or `component` when it touches something the whole component
+   loads; a shared config, root lockfile or cross-component contract → `component` plus the full-suite
+   decision below. A worker may widen to `component` only on its Step 2.0 component-wide triggers, and
+   says so in its Integration announcement.
+2. **Integration announcements.** Before Integration a worker sends "Integration: <tier>, ~N min
+   (<command>), waiting on it: <what, or nothing known>". The hub answers in one line, at once: "go", or
+   "downscope: affected — <why>" (the worker stops the run and restarts at that tier), or "after merge"
+   (below). When N is 20 or more and something waits, the hub sets a one-shot check timer at the
+   announced end + 10 minutes (`references/timers.md` §Other timers) and asks the worker before the user
+   has to.
+3. **Critical path.** When the user or another job waits on a worker's merge (a load test, a UAT
+   release, another worker), the hub asks one question: does the remaining gate change the merge
+   decision? When the `affected` proof is green (the item's specs, classes, tagged scenarios, board
+   parity), it does not: the hub merges on that proof (`testing.criticalPathMerge`:
+   `affected-then-background`, the default) and runs the `component` tier after the merge in a background
+   helper, alongside the waiting job. A red there is a red after merge (`references/merging.md`), handled
+   as a functional bug. `gate-first` turns this off.
+4. **The hub never stays silent on a long run** it can see. A run of 20 minutes or more that holds up
+   the user gets a line in 🟡 at once: what runs, why, until when, and the cheaper option if there is one.
+
+Workers never decide the entire suite; **the hub does**, per change. Each "ready to merge" message
+carries `Test scope: <affected|component> — <why>` and `Full suite: not needed | suggested — <why>`.
+
+5. **Run the entire suite** (after the merge, `references/merging.md` §Full run after merge) when any of
    these holds: the worker suggested it; the merge touches the shell, a root manifest or lockfile,
    shared `libs/`, CI config, or a `merge.ruledExceptions` file; it changes a contract another component
    reads; it re-validates a P0's Deferred Integration row; or two or more merges since the last green
    full run touched the same shared area.
-2. **Order it before the merge** ("run full before merge: <why>") only when a red after merge would be
+6. **Order it before the merge** ("run full before merge: <why>") only when a red after merge would be
    costly to undo (a schema or migration, a change several workers will pull at once). The worker then
    sets `Test scope: full`.
-3. **Otherwise no full run** for that merge. Record each decision — run, ordered, or not needed, with
+7. **Otherwise no full run** for that merge. Record each decision — run, ordered, or not needed, with
    the reason — in the rulings log.
-4. **Backstop** (`testing.fullAfter`): `decide` (default) runs only on the rules above, plus once
+8. **Backstop** (`testing.fullAfter`): `decide` (default) runs only on the rules above, plus once
    before a component is called ready to test; `batch` also runs it once per batch of merges, at the
    latest at the next heartbeat; `merge` runs it after every merge.
-5. The user's explicit ask runs it any time. A worker told **override** by the user runs it itself and
+9. The user's explicit ask runs it any time. A worker told **override** by the user runs it itself and
    says so in its report.
 
 ## Stack and environment

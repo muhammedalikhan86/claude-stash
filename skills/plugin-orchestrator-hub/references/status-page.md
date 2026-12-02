@@ -110,7 +110,23 @@ the commit returns at once, and logs to `<hub>/.git/status-autopublish.log`:
 
 Either way it commits locally and **never pushes**. The hook finds the skill under
 `$CLAUDE_CONFIG_DIR` (else `~/.claude`), so it follows an account switch; it falls back to the folder it
-was installed from. Look in the log when the page looks stale.
+was installed from.
+
+**It does not give up, and it does not fail quietly:**
+
+1. **Waits for the queue.** A commit made while the queue file (or a `status.waitForClean` path) has
+   uncommitted edits waits, up to 15 minutes, for that commit, then publishes the newest main. A lock
+   keeps two publishes from running at once, and a commit already published is not built twice.
+2. **Precheck, in the foreground.** When `status.precheck` is set (the builder's own checks, e.g. a dry
+   run), the hook runs it before going to the background and prints "STATUS NOT PUBLISHED: <reason>" in
+   the committer's terminal. `queue_check.py` runs the same precheck, so the hub sees it before the
+   commit. The precheck must read the working files, uncommitted edits included.
+3. **Failure marker.** A failed publish writes `.git/status-autopublish.failed` (when, which commit, the
+   last lines of output); a good one deletes it. The skill's PostToolUse hook on Bash and PowerShell
+   (`status_hooks.py alert`) injects it into the hub's context after every command while it exists.
+   The hub fixes the cause, then commits or runs `status_hooks.py run --hub <hub checkout> --force`.
+4. **Logs.** `.git/status-autopublish.log` (each run), `.git/status-autopublish.err` (a crash of the
+   script itself).
 
 ## Always on
 
@@ -122,8 +138,10 @@ local copy of the site on a fixed port:
    serving the same root on another port. A server someone started by hand with a relative root (`.`)
    cannot be matched, so it is never stopped: `status_serve.py status` lists it, and the hub tells the
    user once which PID to close.
-2. `scripts/status_serve.py install-logon`, once per machine (Windows): a Startup-folder `.cmd` that
-   starts the same server at logon.
+2. `scripts/status_serve.py install-logon`, once per machine (Windows): a scheduled task,
+   "<project> status site <port>", at logon and every 15 minutes, that runs `ensure` through a hidden
+   `.vbs`. No window ever shows (the server starts with CREATE_NO_WINDOW), so the user cannot close it
+   by closing a terminal, and a stopped site is back within 15 minutes.
 3. The site is only as fresh as the files on disk; `-c-1` stops the browser caching them. A stale page
    means the hook did not run: read its log.
 

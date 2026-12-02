@@ -7,7 +7,9 @@ flowchart TD
     S0("Every Feature passed,<br/>every non-P0 Bug verified,<br/>and every P0 lane done") --> Only{"Run has a Feature<br/>or non-P0 Bug?"}
     Only -->|"no: only Spikes,<br/>fast-laned P0s"| NoP2("Skip Phases 2–3,<br/>Step 3.6 close-out<br/>07")
     Only -->|"yes"| Diff["2.0 run's file set,<br/>ignore docs and<br/>graphify-out"]
-    Diff --> Ordered{"Hub ordered full,<br/>solo user said yes,<br/>or override?"}
+    Diff --> HubTier{"Hub worker with<br/>a tier in the go?"}
+    HubTier -->|"yes: that tier<br/>(widen only on a<br/>component-wide trigger)"| Trig
+    HubTier -->|"no"| Ordered{"Hub ordered full,<br/>solo user said yes,<br/>or override?"}
     Ordered -->|"yes"| F["Test scope: full"]
     Ordered -->|"no"| Wide{"Component-wide impact?<br/>(bootstrap, shared module,<br/>component config, schema,<br/>no affected command,<br/>Deferred row)"}
     Wide -->|"yes"| C["Test scope: component<br/>+ its scenarios<br/>+ contract tests"]
@@ -21,10 +23,13 @@ flowchart TD
     Trig -->|"none"| Print["Write scope to Platform<br/>Profile, print it"]
     Flag --> Print
     F --> Print
-    Print --> Next("Step 2.1<br/>below")
+    Print --> Ann{"Hub worker?"}
+    Ann -->|"yes"| Say["Announce: Integration,<br/>tier, ~N min, waiting on it;<br/>a downscope or 'after merge'<br/>answer changes the tier"]
+    Ann -->|"no"| Next
+    Say --> Next("Step 2.1<br/>below")
 ```
 
-Nodes: 14. This skill never picks `full` itself: only the hub (or, solo, the user) does. A P0
+Nodes: 17. This skill never picks `full` itself: only the hub (or, solo, the user) does. Under a hub the go sets the tier, and `affected` means per change. A P0
 fast-laned earlier in this run is not a work item here, but its `Pending` Deferred row is passed for
 re-validation, which forces `component` and a full-suite suggestion.
 

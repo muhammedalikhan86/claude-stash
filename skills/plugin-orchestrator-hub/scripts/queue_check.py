@@ -16,6 +16,10 @@ And for every open, sized-or-not PMBook item that no queue row names:
   UNQUEUED the item is open in a PMBook but not in the queue: add it (Grp X if not grouped yet), or close
            or withdraw it in its PMBook. The queue is the whole of what comes next.
 
+Then, when hub.json `status.precheck` is set, it runs that command in the status repo (the publish's own
+checks, e.g. a builder's dry run) and reports PRECHECK when it fails. The precheck must read the working
+files as they are, uncommitted edits included, since it runs before the commit.
+
 Exit 0 when nothing but BUILT is found, else 1. The queue's ID column is found by its header (`ID`);
 rows whose ID cell has no letter or digit (`-`, blank) are skipped.
 """
@@ -132,6 +136,22 @@ def main():
         if state == 'open' and rid not in named and not (b and b[0] != 'open'):
             print(f'UNQUEUED  {rid} ({f}): open in its PMBook, no queue row'); problems += 1
     print(f'{len(rows)} queue rows checked; {problems} to fix, {built} built and waiting merge')
+    pre = cfg.get('status', {}).get('precheck')
+    if pre and cfg['status'].get('repo'):
+        # The publish's own checks (owner names, page wording for every queued ID, ...), on the working
+        # files as they are now, so a publish failure is caught before the commit, not after.
+        import shlex
+        here = os.path.dirname(os.path.abspath(__file__))
+        cmd = shlex.split(pre.format(log='precheck', hub=hub.replace('\\', '/'), scripts=here.replace('\\', '/'),
+                                     date=''), posix=True)
+        r = subprocess.run(cmd, cwd=os.path.normpath(os.path.join(hub, cfg['status']['repo'])),
+                           capture_output=True, text=True, encoding='utf-8', errors='replace')
+        if r.returncode:
+            print('PRECHECK  the status publish would fail:')
+            print('\n'.join('          ' + l for l in (r.stdout + r.stderr).strip().splitlines()[-12:]))
+            problems += 1
+        else:
+            print('precheck passed (status.precheck)')
     sys.exit(1 if problems else 0)
 
 

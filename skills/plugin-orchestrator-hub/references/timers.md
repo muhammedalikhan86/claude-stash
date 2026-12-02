@@ -23,7 +23,8 @@ time, the same clock the limit messages use.
 
 1. **Created** at start-up and Resume, recurring, from hub.json `watch.heartbeatCron`, never from a note.
 2. **One pass:** one `ListAgents`; merge whatever is ready; green counts; answer open questions; nudge any
-   worker idle without a reason (with its next step); `scripts/queue_check.py`, and the complete status
+   worker idle without a reason (with its next step); `.git/status-autopublish.failed` in the hub
+   checkout (fix and republish first); `scripts/queue_check.py`, and the complete status
    pass (`references/status-page.md`) in a helper when it finds anything; when
    `status.localServe` is set, `scripts/status_serve.py ensure`; `scripts/status_push.py` (it pushes only
    inside the schedule, and says nothing worth reporting when it holds); update the task bar and the
@@ -63,7 +64,11 @@ time, the same clock the limit messages use.
 2. **Nightly layout and parity crawl** (`references/merging.md` §Full run after merge, hub.json `testing.onDemand`): only when hub.json
    `watch.nightlyCron` is set, at that time; it runs the crawl and reports reds to the owners. No key →
    no crawl timer; the crawls run when the user asks.
-3. **Hourly status push**: only when hub.json `push.statusRepo.hourly` is `true`. One recurring cron,
+3. **Long-stage check** (`SKILL.md` §Testing item 2): one one-shot timer when a worker announces a run of
+   20 minutes or more that something waits on, at the announced end + 10 minutes. When it fires: still
+   running → ask the worker where it is and tell the user in one line; done → delete nothing, it is gone.
+   Never recurring.
+4. **Hourly status push**: only when hub.json `push.statusRepo.hourly` is `true`. One recurring cron,
    hourly, that runs `scripts/status_push.py --hub <hub checkout>` and says nothing. Without it, after-
    hours pushes ride on the heartbeat passes that fall inside `afterHours`.
 

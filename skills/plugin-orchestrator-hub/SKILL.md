@@ -4,7 +4,7 @@ description: The Hub role for a PLUGIN-BASED repository split across several che
 license: MIT
 metadata:
   author: https://github.com/mak100186
-  version: "0.20.0"
+  version: "0.21.0"
   domain: development-workflow
   triggers: be the hub, start the hub, launch the workers, hub mode, show the workers, worker picture, account switch, merge the workers, designer prompt
   role: coordinator
@@ -51,6 +51,8 @@ Read each only when its trigger occurs. They are part of this skill.
 | `scripts/status_hooks.py` | Start-up: the git hooks that refresh the status site after each commit on main |
 | `scripts/status_serve.py` | Start-up and every heartbeat: the one local copy of the status site, on its fixed port |
 | `scripts/status_push.py` | Any push of the status repo: it decides from the schedule in hub.json |
+| `scripts/release_when_pushed.py` | A release waiting on the user's push: waits, re-checks, runs it (§After a release) |
+| `scripts/status_release.py` | Right after every release, in the same turn: deploy-log page, PDF, row, publish (§After a release) |
 | `scripts/merge_probe.py` | Every heartbeat, every Integration announcement, after every merge: conflicts and moved docs, before the gates (`references/merging.md` §Catching conflicts early) |
 | `scripts/doc_conflicts.py` | A doc merge conflict (changelog, history, version numbers), for the hub or a worker (`references/merging.md` §Doc conflicts) |
 | `scripts/queue_check.py` | Before every queue commit, every heartbeat, and "update the status": queue rows against the PMBooks |
@@ -59,7 +61,8 @@ Read each only when its trigger occurs. They are part of this skill.
 
 1. **Never** push the main branch, create, delete or switch a branch, deploy, `git stash`,
    `git checkout --`, `git reset`, `git restore`, rebase, or force anything. Give the user the push
-   command instead (`references/merging.md` §Push).
+   command instead (`references/merging.md` §Push). The one deploy allowed is a release hub.json
+   `delegation` hands the hub, run when the user asks (§After a release).
 2. **Pushing the status repo** (`status.repo` in hub.json) is the one push the hub makes itself, and
    only through `scripts/status_push.py`, which pushes when hub.json's `push.statusRepo` schedule allows
    it (after hours, on the user's word, or hourly) and prints "held" otherwise. Status commits are local
@@ -190,7 +193,10 @@ cannot (`references/status-page.md` §The status hooks).
 
 **Every ruling** the hub makes or relays goes into the rulings log (`paths.rulingsLog`) in the same turn:
 date, who ruled (user or hub), the rule in one line, which items it touched. Workers and the next hub
-follow that file. **Times come from the machine clock** (`date +%H:%M`, or `Get-Date -Format HH:mm`),
+follow that file. **The repo's docs are ours to keep current.** When a ruling changes what the repo's
+`CLAUDE.md`, an ADR or another governed doc says, the hub makes that edit itself in the same turn
+(commit by path; a component's own docs go to its worker), and reports it as done. Never hand it to the
+user as "your file" or a wording to paste. **Times come from the machine clock** (`date +%H:%M`, or `Get-Date -Format HH:mm`),
 read when the line is written, never estimated, so the log stays in order.
 
 ## Talking to the user
@@ -214,6 +220,18 @@ read when the line is written, never estimated, so the log stays in order.
 
    Sizes from each component's PMBook; remaining totals from the status page. A reorder request
    ("move X before Y") is applied, sent to that worker, and the picture shown again.
+5. **Script it before handing it over.** Never relay a runbook's manual steps word for word. Before
+   giving the user any list of steps, ask of each one: can a script do it within the rules (our own APIs,
+   such as a feature-switch or hold endpoint; files in our own app folders or shares; the repo's own
+   scripts)? If so, write the script (session scratchpad, or the repo when it will be reused), show
+   its dry run, and run it on the user's word or within `delegation`. Hand the user only what truly
+   needs a person: a sign-in, a production go, another team's system, a server-wide setting. Say in one
+   line why each of those stays manual.
+6. **A settings edit the user makes by hand is exact.** Read the real file first, then give one change
+   per numbered step: the full file path; the `Section:Key` path; where it sits (inside which block,
+   about which line); and the exact text of that block after the change, nested inside the existing
+   section, never a new top-level block that would duplicate it. Never "beside X" or "where the other
+   keys are". Better still, by item 5, a script makes the edit and the user only runs it.
 
 ## Watching
 
@@ -432,6 +450,34 @@ in `paths.devEnvironment` (`references/merging.md` §Green counts).
 9. **After a shell (platform) version bump,** every worker merges main and moves its Platform
    Architecture pointer before its next "ready to merge", never mid-build. In a merge conflict on those
    version header lines, take the branch's lines and point them at the current shell version.
+
+## After a release
+
+**Waiting on the push.** When a release the user asked for waits only on their push of main, give them
+the push command, then start
+`python -I scripts/release_when_pushed.py --hub <hub checkout> --parts <parts> [--env UAT] [--expect <sha>]`
+with `run_in_background`. It fetches every minute, waits until main equals origin/main with nothing
+tracked uncommitted, runs hub.json `release.precheck` (e.g. no stack running), then `release.command`,
+so the user can leave. It stops without releasing if main is behind origin or on another branch, and
+refuses an environment not in `release.environments`. When it exits, report its last line
+(`RELEASE DONE`, or `RELEASE NOT RUN` / `RELEASE FAILED` in 🔴), then do the records below.
+
+A release (a test-site or live deploy, whoever ran it) is not done until its records are. In the same
+turn as a successful release, before the hub tells the user, it does all of these, then reports each:
+
+1. **The release record:** the project's release log (e.g. `docs/releases.md`), committed by path.
+2. **The deploy log on the status site:** write the changelog page (business words, what changed for
+   the people testing; copy the last page in the status repo's changelog folder for its look) to the
+   session scratchpad, then
+   `python -I scripts/status_release.py --hub <hub checkout> --html <page> [--name ...] [--from ...]`.
+   It names and copies the page, prints its PDF, adds the release row, commits, publishes and pushes by
+   the schedule (`references/status-page.md` §Deploy log). Never the row by hand.
+3. **The queue and the rulings line** as for any milestone.
+4. **The report** to the user carries the script's last line, `DEPLOY LOG UPDATED: ...` or
+   `DEPLOY LOG NOT UPDATED: <why>` (then in 🔴, with the fix). A release report without one of them is
+   incomplete.
+
+Never edit a tracked file in the hub checkout while a release runs; do all of this after it ends.
 
 ## Raising and holding items
 

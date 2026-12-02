@@ -36,6 +36,10 @@ dev-ports script and the run skill read; the hub reads it from there, never from
 | `status.precheck` | Optional. The builder's own checks, run in the status repo before a publish: by the hooks in the foreground (a failure printed at the commit) and by `queue_check.py` before the hub commits. Same placeholders as `publish`. It must read the working files, uncommitted edits included |
 | `status.waitForClean` | Optional. Regular expressions on repo paths, besides the queue file, that must have no uncommitted edits before the hooks publish (e.g. hand-kept sources the builder refuses when dirty). The hook waits up to 15 minutes for them |
 | `status.refreshPaths` | Optional. Regular expressions on repo paths; a commit on main touching one refreshes the site. Default: the queue file and every PMBook |
+| `status.deployLog` | Optional. `{ "notes": "uat-notes.json", "dir": "changelogs", "slug": "test-site-update", "name": "UAT {k} deployment" }` (these are the defaults): where `scripts/status_release.py` adds a release (`references/status-page.md` §Deploy log) |
+| `release.command` | Optional. The release command, run from the hub checkout by `scripts/release_when_pushed.py`, with `{parts}` and `{env}` filled in, e.g. `pwsh -NoProfile -File deploy/release.ps1 -Parts {parts} -Environment {env} -Y`. Empty: the script refuses |
+| `release.precheck` | Optional. A command that must exit 0 before the release runs (e.g. a check that no stack is running) |
+| `release.environments` | Optional. The environments the script may release to; the first is the default. Default `["UAT"]`. Production only when `delegation` gives it to the hub |
 | `status.localServe` | Optional. `{ "port": 8791, "root": "<folder>", "noCache": true }`: one local copy of the site on a fixed port, kept up by `scripts/status_serve.py`. `root` defaults to `status.repo` |
 | `design.source` | Where the designer works (a URL), or empty |
 | `design.changeLogs` | Paths of the designer's change logs inside that source |

@@ -77,6 +77,11 @@ Notes: ~/.claude/agent-notes/orchestrated-developer-notes.md — if no Task Pack
 - Install a new skill from the external marketplace yourself — flag the gap instead
 - Write comments that explain *what* the code does — a comment earns its place only for a non-obvious
   *why* (a hidden constraint, a subtle invariant, a workaround for a specific bug)
+- Write a runbook (release, load test, cut-over) as a list of manual steps that a script could do
+  within the repo's rules: a call to our own API (a feature switch, a hold), an edit to a file in our
+  own app folder or share, a restart the repo's rules allow. Ship the script with a dry run and name
+  it in the runbook step. Leave as a manual step only what truly needs a person (a sign-in, a
+  production go, another team's system, a server-wide setting), and say why in one line
 
 ## Output Template
 

@@ -145,6 +145,22 @@ local copy of the site on a fixed port:
 3. The site is only as fresh as the files on disk; `-c-1` stops the browser caching them. A stale page
    means the hook did not run: read its log.
 
+## Deploy log
+
+The status hooks rebuild counts and the queue; they never add a release. After every release the hub
+runs `scripts/status_release.py` in the same turn (`SKILL.md` §After a release). It:
+
+1. copies the hub's changelog page to `<dir>/<date>-<slug>-<n>.html` in the status repo (n = next number);
+2. prints `<same name>.pdf` with headless Edge or Chrome;
+3. adds `{name, from, html, pdf}` to the notes file's `releases` (name defaults to the next
+   "UAT k deployment", from to now on the machine clock; a name already there is refused);
+4. commits the page and PDF by path, publishes under the hooks' lock (the publish commits the notes
+   file), and runs `status_push.py`;
+5. ends with `DEPLOY LOG UPDATED: ...` or `DEPLOY LOG NOT UPDATED: <why>` (exit 1).
+
+`--dry-run` prints the row and file names only. Names and folders come from hub.json `status.deployLog`
+(`references/config.md`).
+
 ## Pushing
 
 Each push may be a deploy somewhere (a hosted page with a daily deploy cap), so status commits stay local

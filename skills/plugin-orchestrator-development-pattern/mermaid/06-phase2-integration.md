@@ -6,7 +6,8 @@
 flowchart TD
     S0("Every Feature passed,<br/>every non-P0 Bug verified,<br/>and every P0 lane done") --> Only{"Run has a Feature<br/>or non-P0 Bug?"}
     Only -->|"no: only Spikes,<br/>fast-laned P0s"| NoP2("Skip Phases 2–3,<br/>Step 3.6 close-out<br/>07")
-    Only -->|"yes"| Diff["2.0 run's file set,<br/>ignore docs and<br/>graphify-out"]
+    Only -->|"yes"| Main["Hub worker: merge main in;<br/>own-root doc conflicts via<br/>doc_conflicts, else abort<br/>and tell the hub"]
+    Main --> Diff["2.0 run's file set,<br/>ignore docs and<br/>graphify-out"]
     Diff --> HubTier{"Hub worker with<br/>a tier in the go?"}
     HubTier -->|"yes: that tier<br/>(widen only on a<br/>component-wide trigger)"| Trig
     HubTier -->|"no"| Ordered{"Hub ordered full,<br/>solo user said yes,<br/>or override?"}
@@ -29,7 +30,7 @@ flowchart TD
     Say --> Next("Step 2.1<br/>below")
 ```
 
-Nodes: 17. This skill never picks `full` itself: only the hub (or, solo, the user) does. Under a hub the go sets the tier, and `affected` means per change. A P0
+Nodes: 18. Under a hub, main is merged in first, so the gate tests what will really merge. This skill never picks `full` itself: only the hub (or, solo, the user) does. Under a hub the go sets the tier, and `affected` means per change. A P0
 fast-laned earlier in this run is not a work item here, but its `Pending` Deferred row is passed for
 re-validation, which forces `component` and a full-suite suggestion.
 

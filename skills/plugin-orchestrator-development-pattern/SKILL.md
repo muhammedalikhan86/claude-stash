@@ -4,7 +4,7 @@ description: Multi-agent development orchestrator for a PLUGIN-BASED repository 
 license: MIT
 metadata:
   author: https://github.com/mak100186
-  version: "1.30.0"
+  version: "1.31.0"
   forked-from: "orchestrator-development-pattern@2.9.0 (2026-09-10)"
   domain: development-workflow
   triggers: implement, build, develop, orchestrate, start development, run orchestrator, orchestrate a fix, run the orchestrator on this bug, run a spike, spike this, P0, hotfix
@@ -220,6 +220,9 @@ When the repo has `.claude/hub.json` and a live hub session (`hub.sessionName`),
    classes covering the changed files and the scenarios tagged with its IDs. When the affected command
    runs every test of the component whatever changed, it is really `component`: say so in the
    announcement, so the hub can weigh it.
+   **Stage times:** every message to the hub carries `stage: <name> since HH:MM` (machine clock), and
+   when a stage ends, its real minutes (e.g. "Integration done in 34 min, announced ~20"). Main is
+   merged in before Integration (Step 2.0, first step under a hub).
    **Announce before Integration** (Step 2.0, last step): send the hub "Integration: <tier>, ~N min
    (<command>), waiting on it: <what you know waits on this merge, or nothing known>". N is your best
    estimate from earlier runs (`docs/metrics` or the last gate log), not a guess at zero. Start the run;
@@ -971,6 +974,15 @@ Write the result into the Platform Profile as `Test scope: <affected|component|f
 <reason>` and, when a trigger fired, `Full suite: suggested — <trigger> (sent to <hub|user>)`; print
 both. Put both lines in the 🏁 summary and, under a hub, in the "ready to merge" message.
 
+**Under a hub, take main first.** Before the scope is decided, merge the hub's main into this branch
+(a standing go, `references/push-and-pull.md` §Standing go: main before Integration):
+`git pull --no-rebase <hub checkout> <hub.mainBranch>`, only with no spawn in flight. Conflicts only in
+this component's own roots → run
+`python -I "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/plugin-orchestrator-hub/scripts/doc_conflicts.py" --write <files>`,
+renumber each VERSION hunk by hand (the branch's entries after main's, every pointer moved), `git add`,
+commit the merge. A conflict anywhere else → `git merge --abort` and tell the hub. Then the gate tests
+the code that will really be merged, and a doc clash is fixed before the gates, not after.
+
 **Under a hub, the tier in the hub's go wins** (§Working under a hub item 11), and the last step of 2.0 is
 the announcement: "Integration: <tier>, ~N min (<command>), waiting on it: <x>". Then Step 2.1 starts at
 once; a "downscope" or "after merge" answer from the hub, read at the next tool round, stops the run and
@@ -1193,7 +1205,10 @@ an **Edit List**: one line per edit, as `<file> — <anchor> — <change>`.
 P0 lane's as `lane:<ID>`); a resume reuses only its own scope's.**
 Before spawning, read `changelog-file`: if it keeps an `[Unreleased]` section, the label is
 `Unreleased` and entries go there; otherwise take the newest released version and bump it (minor for any
-Feature, patch for Bugs only). Pass the same label to both Finalizers as `Release label:`, and print it. Every Finalizer prompt also
+Feature, patch for Bugs only). **Under a hub, read versions only after the latest main merge:** if main
+moved since Step 2.0's merge (`git fetch <hub checkout> <hub.mainBranch>` and
+`git merge-base --is-ancestor FETCH_HEAD HEAD` fails), merge it in again the same way first, then take
+the label and every `> Version:` number. Another worker may already hold the next number on main. Pass the same label to both Finalizers as `Release label:`, and print it. Every Finalizer prompt also
 carries `Scope: phase3` (a P0 lane's: `Scope: lane:<ID>`) next to its `Run ID:`, and a
 `## Final Status per Item` section — every item in the run with its final status from run-state (e.g.
 `OFA-F-013 — passed review → Done`, `OFA-B-007 — verified`, `OFA-S-002 — findings recorded`,

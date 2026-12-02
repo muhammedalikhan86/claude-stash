@@ -47,10 +47,10 @@ git merge-tree --write-tree --name-only HEAD FETCH_HEAD | tail -n +2
 7. **Conflict** (rc=1): only in a ruled-exception file, resolve as its reason says (e.g. take HEAD's
    version, re-apply only that component's change), `git add <that path>`, `git commit --no-edit`.
    Anywhere else: do not merge. Send the worker the conflicting paths and tell it to merge
-   `hub.mainBranch` into its branch and resolve on its side.
+   `hub.mainBranch` into its branch and resolve on its side (§Doc conflicts).
 8. **Move main up** (when `hub.workBranch` ≠ `hub.mainBranch`): run `hub.fastForwardMain`. It fails if
    main is not an ancestor; then stop and tell the user.
-9. **After:** green counts (below), status patch (`references/status-page.md`), tell any worker waiting on
+9. **After:** shared-docs warning (§Catching conflicts early, item 2), green counts (below), status patch (`references/status-page.md`), tell any worker waiting on
    these items that they are on main and it should pull, and tell the user the milestone. Then start
    the strict **after-group disparity check** for that component in a background helper
    (`references/priorities-and-groups.md` §After-group disparity check).
@@ -58,6 +58,41 @@ git merge-tree --write-tree --name-only HEAD FETCH_HEAD | tail -n +2
    their component's), so the entire suite is the hub's call alone: decide it now by `SKILL.md`
    §Testing (the worker's `Full suite:` line, what the merge touched, `testing.fullAfter`), record the
    decision in the rulings log, and when it is yes run §Full run after merge.
+
+## Catching conflicts early
+
+A conflict found at the merge check comes after the worker's gates, so it costs a second loop (merge
+main, re-test, resend). Find it before the gates instead.
+
+1. **Probe.** `python -I scripts/merge_probe.py --hub <hub checkout> [<worker>]` fetches each worker's
+   tip into `refs/probe/<short>` (no checkout touched) and reports ahead/behind, the files that would
+   conflict now, DOCS MOVED (main changed files under that worker's roots since it last took main) and
+   which workers share roots. Run it on every heartbeat, on every Integration announcement (for that
+   worker), and after every merge.
+2. **Shared docs.** Two workers share docs when their `roots` overlap (two checkouts of one component)
+   or hub.json `sharesDocsWith` says so. Right after a merge that touched a shared root, tell every other
+   live worker sharing it: "main moved your docs (<files>): merge main in at your next safe point,
+   before your gates". Do not wait for its merge check.
+3. **On an Integration announcement** with CONFLICT or DOCS MOVED in the probe: answer "merge main in
+   first, then <go | downscope ...>". The worker's Step 2.0 does this anyway; the hub's line makes it
+   certain.
+
+## Doc conflicts
+
+Most doc conflicts are two workers appending to the same changelog, history table or log, and two
+workers taking the same version number. `python -I scripts/doc_conflicts.py [--write] [--main-side
+theirs|ours] <files>` (main is `theirs` when a worker merges main in, `ours` when the hub merges a
+worker):
+
+1. **APPEND** hunks (rows, list items, blank lines only) are resolved with `--write`: main's lines first,
+   then the branch's, identical lines once.
+2. **VERSION** hunks (the same version number on both sides) stay marked: keep both, renumber the
+   branch's entries after main's (the next free number), and move every pointer to them: the
+   `> Version:` header, the PMBook pointer, changelog headings, handoff lines.
+3. **OTHER** hunks stay marked for a person.
+
+Then `git add` the files and commit the merge. The worker resolves conflicts in its own roots; a
+conflict anywhere else goes to the hub.
 
 ## Full run after merge
 

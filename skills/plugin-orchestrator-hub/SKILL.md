@@ -4,7 +4,7 @@ description: The Hub role for a PLUGIN-BASED repository split across several che
 license: MIT
 metadata:
   author: https://github.com/mak100186
-  version: "0.19.0"
+  version: "0.20.0"
   domain: development-workflow
   triggers: be the hub, start the hub, launch the workers, hub mode, show the workers, worker picture, account switch, merge the workers, designer prompt
   role: coordinator
@@ -51,6 +51,8 @@ Read each only when its trigger occurs. They are part of this skill.
 | `scripts/status_hooks.py` | Start-up: the git hooks that refresh the status site after each commit on main |
 | `scripts/status_serve.py` | Start-up and every heartbeat: the one local copy of the status site, on its fixed port |
 | `scripts/status_push.py` | Any push of the status repo: it decides from the schedule in hub.json |
+| `scripts/merge_probe.py` | Every heartbeat, every Integration announcement, after every merge: conflicts and moved docs, before the gates (`references/merging.md` §Catching conflicts early) |
+| `scripts/doc_conflicts.py` | A doc merge conflict (changelog, history, version numbers), for the hub or a worker (`references/merging.md` §Doc conflicts) |
 | `scripts/queue_check.py` | Before every queue commit, every heartbeat, and "update the status": queue rows against the PMBooks |
 
 ## Guardrails (hard rules, every turn)
@@ -178,7 +180,7 @@ cannot (`references/status-page.md` §The status hooks).
 | A worker starting or finishing items one at a time (one item per run, or a finalize per item) | Stop it at its next safe point and regroup its queue (Guardrail 11), unless the item is urgent | No |
 | Gate (Reviewer PASS etc.) | Approve within `delegation`; else ask the user | Only if it went to the user |
 | "Committed, ready to merge" | Merge (`references/merging.md`), green counts, status patch, wake any worker waiting on it, then in helpers the strict after-group disparity check (`references/priorities-and-groups.md`) and, when §Testing decides one is needed, the full test run (`references/merging.md` §Full run after merge) | Milestone line only |
-| "Integration: <tier>, ~N min, waiting on it: <x>" | Answer at once by §Testing items 2-3: "go", "downscope: affected — <why>", or "after merge"; a check timer when N ≥ 20 and something waits | Yes, in 🟡, when the user is the one waiting |
+| "Integration: <tier>, ~N min, waiting on it: <x>" | `merge_probe.py` for that worker, then answer at once by §Testing items 2-3: "go", "downscope: affected — <why>", or "after merge", prefixed "merge main in first" when the probe shows CONFLICT or DOCS MOVED; a check timer when N ≥ 20 and something waits | Yes, in 🟡, when the user is the one waiting |
 | "Full suite: suggested — <why>" (alone or in a ready-to-merge message) | Decide by §Testing: run it after the merge, order "run full before merge: <why>", or record "not needed — <why>" in the rulings log | Only if a full run goes red |
 | Design row IDs request | Hand them out (`references/designer-loop.md` §Row IDs) | No |
 | Item for another component | Route it to the owner, pass the new ID back, note the dependency | No |
@@ -346,6 +348,9 @@ build a real per-change command (by changed files and `@<item-id>` tags) when th
    as a functional bug. `gate-first` turns this off.
 4. **The hub never stays silent on a long run** it can see. A run of 20 minutes or more that holds up
    the user gets a line in 🟡 at once: what runs, why, until when, and the cheaper option if there is one.
+   **Stage times:** every worker message carries `stage: <name> since HH:MM` (machine clock), and a
+   finished stage its real minutes. The hub compares them with the announcement; a stage past its
+   estimate while something waits gets a question to the worker and a line to the user, unasked.
 
 Workers never decide the entire suite; **the hub does**, per change. Each "ready to merge" message
 carries `Test scope: <affected|component> — <why>` and `Full suite: not needed | suggested — <why>`.

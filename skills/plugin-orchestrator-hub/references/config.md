@@ -82,6 +82,7 @@ asks the user for them.
 | `pmbook` | Its PMBook path |
 | `statusPmbooks` | Optional: every PMBook its status-page figure sums, when it is more than `pmbook` (e.g. `["docs/shell/project-management.md", "docs/landing-page/project-management.md"]`). Closed tranches under each one's `archive/*/` are always included |
 | `handoff` | Its handoff doc path |
+| `sharesDocsWith` | Optional: names of other components that write the same docs when their `roots` do not overlap. Overlapping roots (two checkouts of one component) are found by themselves (`scripts/merge_probe.py`) |
 
 ## Example
 

@@ -23,4 +23,12 @@ On a go, run exactly the command given, then report the result to whoever gave i
 - **A refused pull** (it would conflict, or would touch the run's own uncommitted files): do not pull.
   Carry on with the run and report the refusal to the hub (or the user).
 - **On a conflict mid-pull or a rejected push:** stop, leave the tree as it is, and tell the hub (or the
-  user). Never resolve by force or by retrying.
+  user). Never resolve by force or by retrying. The one exception is the standing go below.
+
+## Standing go: main before Integration
+
+Under a hub, this pull needs no go each time: `git pull --no-rebase <hub checkout> <hub.mainBranch>` at
+the start of Step 2.0, and again before Finalization takes version numbers when main has moved. Only
+with no spawn in flight. Conflicts only in this component's own roots are resolved here, with the hub's
+`doc_conflicts.py` and a hand renumber of VERSION hunks (`SKILL.md` Step 2.0). A conflict anywhere else:
+`git merge --abort`, tell the hub, carry on with the run at the old base.

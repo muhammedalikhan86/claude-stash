@@ -4,12 +4,18 @@ description: The Hub role for a PLUGIN-BASED repository split across several che
 license: MIT
 metadata:
   author: https://github.com/mak100186
-  version: "0.16.0"
+  version: "0.17.0"
   domain: development-workflow
   triggers: be the hub, start the hub, launch the workers, hub mode, show the workers, worker picture, account switch, merge the workers, designer prompt
   role: coordinator
   scope: multi-session-development
   related-skills: plugin-orchestrator-development-pattern, sync-artboards, claude-account-switcher, summarise
+hooks:
+  PostToolUse:
+    - matcher: "SendMessage"
+      hooks:
+        - type: command
+          command: "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Hub dispatch check: did this message give a worker work (a go, a group, a routed item, a job such as a sync)? Then its queue row must be written and committed in this same turn, before you reply. No row = not sent (SKILL.md, The hub loop).\"}}'"
 ---
 
 # Plugin Orchestrator Hub
@@ -38,6 +44,9 @@ Read each only when its trigger occurs. They are part of this skill.
 | `scripts/launch-workers.ps1` | Opening the worker sessions |
 | `scripts/status_patch.py` | Patching the status page (counts from the PMBooks) |
 | `scripts/pmbook_points.py` | Counting a component's points and unsized rows from its PMBooks |
+| `scripts/status_hooks.py` | Start-up: the git hooks that refresh the status site after each commit on main |
+| `scripts/status_serve.py` | Start-up and every heartbeat: the one local copy of the status site, on its fixed port |
+| `scripts/status_push.py` | Any push of the status repo: it decides from the schedule in hub.json |
 
 ## Guardrails (hard rules, every turn)
 
@@ -45,7 +54,9 @@ Read each only when its trigger occurs. They are part of this skill.
    `git checkout --`, `git reset`, `git restore`, rebase, or force anything. Give the user the push
    command instead (`references/merging.md` §Push).
 2. **Pushing the status repo** (`status.repo` in hub.json) is the one push the hub makes itself, and
-   only when `push.statusRepo` is `true`.
+   only through `scripts/status_push.py`, which pushes when hub.json's `push.statusRepo` schedule allows
+   it (after hours, on the user's word, or hourly) and prints "held" otherwise. Status commits are local
+   until then. Never ask the user whether to push.
 3. **Commit by path only** (`git commit -- <paths>` or `git add <paths>` then commit). Never `git add -A`,
    `git add .` or `git commit -a`.
 4. **Never touch another session's uncommitted files.** Before any commit or merge in the hub checkout,
@@ -124,7 +135,12 @@ Read each only when its trigger occurs. They are part of this skill.
 9. **Timers.** Follow `references/timers.md` §Start-up, Resume: `CronList` first, then the heartbeat from
    `watch.heartbeatCron` (never from a note), any open designer-log check, `watch.nightlyCron` if set,
    and any resume timer still ahead. Crons die with the session, so the session note lists them.
-10. Tell the user, in one short tiered reply, every worker by name (N of N live), what each runs next, and
+10. **Status site.** When hub.json has `status.repo`: `python -I scripts/status_hooks.py install --hub
+   <hub checkout>` (rewrites only its own hooks; safe every start-up), and, when `status.localServe` is
+   set, `python -I scripts/status_serve.py ensure --hub <hub checkout>`. The first time on a machine,
+   also `status_serve.py install-logon` so the site comes back at every logon
+   (`references/status-page.md` §Always on).
+11. Tell the user, in one short tiered reply, every worker by name (N of N live), what each runs next, and
    anything waiting on them.
 
 ## The hub loop
@@ -132,6 +148,13 @@ Read each only when its trigger occurs. They are part of this skill.
 Each incoming worker message is one of these. Act, update the task bar (§Task bar) and, when a worker's
 direction moved, the queue file (§Queue file), reply to the worker
 in one line, and say nothing to the user unless the last column says so.
+
+**Every hand-out is a queue row, in the same turn.** Any message that gives a worker work — a go, a
+group, a routed item, a one-off job such as a designer sync — has its queue row written and committed in
+the same turn, before the reply. No row = not sent: a worker busy on a job with no row shows as idle on
+the status page. The skill's PostToolUse hook on `SendMessage` reminds the hub after every send; it is
+active from when this skill is invoked until `/clear` or `/resume`, so invoke the skill again after
+either.
 
 | Message | Hub does | Tell the user? |
 |---|---|---|
@@ -184,8 +207,9 @@ follow that file.
    in the same message, to send "parked" (or its report) when it stops, and rely on that message and the
    heartbeat. Subscribe again once the worker is idle.
 2. **Heartbeat cron** (`watch.heartbeatCron`): one pass of ListAgents, merge whatever is ready, green
-   counts, open answers, nudge any worker idle without a reason, status page, task bar, queue file. It is
-   a fallback, not a poll. A pass that finds nothing says nothing (`references/timers.md` §Heartbeat).
+   counts, open answers, nudge any worker idle without a reason, status page (and `status_serve.py
+   ensure`, and `status_push.py`, which pushes only when the schedule allows), task bar, queue file. It
+   is a fallback, not a poll. A pass that finds nothing says nothing (`references/timers.md` §Heartbeat).
 3. **Usage limits.** When the user says the weekly limit is near, or the hub sees it coming, start the
    switch prep (`references/state-and-switch.md` §Account switch) early enough that every worker reaches
    a safe stop before the limit. A 5-hour limit the hub sees coming for itself: tell the workers what to
@@ -251,7 +275,8 @@ like). The task bar shows what is happening now; the queue file shows what comes
    become rows in each affected component's table), and merge that finishes an item (its row is
    removed). Only what the hub has told the workers goes in, never a worker's own plan.
 3. **Commit it** by path only, in the hub's normal flow (commit on `hub.workBranch`, fast-forward main).
-   Small commits are fine: `docs(hub): queue, <what moved>`.
+   Small commits are fine: `docs(hub): queue, <what moved>`. The status hooks (Start-up step 10) then
+   refresh the status site's copy by themselves; the hub never copies the queue file by hand.
 4. **Check before ending a turn,** with the task bar (§Task bar step 3): did a worker's direction move
    this turn? Then the queue file says so.
 5. **Account switch.** The hand-over points at the queue file, and the next hub reads it at Resume

@@ -23,8 +23,10 @@ time, the same clock the limit messages use.
 
 1. **Created** at start-up and Resume, recurring, from hub.json `watch.heartbeatCron`, never from a note.
 2. **One pass:** one `ListAgents`; merge whatever is ready; green counts; answer open questions; nudge any
-   worker idle without a reason (with its next step); patch the status page if points moved; update the
-   task bar and the queue file if anything moved. It is a fallback, not a poll.
+   worker idle without a reason (with its next step); patch the status page if points moved; when
+   `status.localServe` is set, `scripts/status_serve.py ensure`; `scripts/status_push.py` (it pushes only
+   inside the schedule, and says nothing worth reporting when it holds); update the task bar and the
+   queue file if anything moved. It is a fallback, not a poll.
 3. **A pass that finds nothing says nothing** to the user. A pass that acted reports only decisions,
    escalations and milestones, one line each.
 
@@ -60,11 +62,14 @@ time, the same clock the limit messages use.
 2. **Nightly layout and parity crawl** (`references/merging.md` §Full run after merge, hub.json `testing.onDemand`): only when hub.json
    `watch.nightlyCron` is set, at that time; it runs the crawl and reports reds to the owners. No key →
    no crawl timer; the crawls run when the user asks.
+3. **Hourly status push**: only when hub.json `push.statusRepo.hourly` is `true`. One recurring cron,
+   hourly, that runs `scripts/status_push.py --hub <hub checkout>` and says nothing. Without it, after-
+   hours pushes ride on the heartbeat passes that fall inside `afterHours`.
 
 ## Start-up, Resume, `/clear` and the account switch
 
 1. **Start-up and Resume:** `CronList`; then create the heartbeat from hub.json, the designer-log check if
-   its round is still out, `watch.nightlyCron` if set, and each resume timer from the session note whose
+   its round is still out, `watch.nightlyCron` if set, the hourly status push if `push.statusRepo.hourly`, and each resume timer from the session note whose
    reset + 5 minutes is still ahead (one already past → resume those workers now).
 2. **After a `/clear`** the crons are still running, but the hub no longer knows why. `CronList`; keep each
    one that matches hub.json or the session note; delete the rest.

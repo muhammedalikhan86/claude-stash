@@ -27,11 +27,14 @@ dev-ports script and the run skill read; the hub reads it from there, never from
 | `launch.script` | The per-checkout launcher, relative to each checkout (`launch-as.ps1`) |
 | `delegation` | What the hub may approve for the user: `gates` (`"ui-and-non-ui"`, `"non-ui-only"` or `"none"`), `manualVerificationWaiver` (the wording, or empty), `pullPush` (may tell workers to pull the main branch / push their own branch) |
 | `push.main` | Always `"user"`: the hub prints the command, the user runs it |
-| `push.statusRepo` | `true` lets the hub commit and push the status repo itself |
+| `push.statusRepo` | When the hub may push the status repo (`scripts/status_push.py`): `{ "afterHours": "18:00-08:00", "weekends": true, "onRequest": true, "hourly": false }`. `afterHours` may wrap past midnight; empty means never by the clock. Old values still read: `false` never, `true` hourly and on request, `"after-hours"` 18:00-08:00, weekends and on request. Status commits are always local until then |
 | `status.repo` | The status page repo, relative to the hub checkout (`../my-repo-status`). Empty → no status page |
 | `status.file` | The status JSON inside it (`status.json`) |
 | `status.patcher` | `skill` (this skill's `scripts/status_patch.py`) or a path to a project copy |
 | `status.excludeComponents` | Components left out of every figure |
+| `status.publish` | Optional. The project's own site builder, run in the status repo by the status hooks after a commit on main (`references/status-page.md` §The status hooks). Placeholders `{log}`, `{hub}`, `{scripts}`, `{date}`. Empty: the hooks patch `status.file` and copy the queue file |
+| `status.refreshPaths` | Optional. Regular expressions on repo paths; a commit on main touching one refreshes the site. Default: the queue file and every PMBook |
+| `status.localServe` | Optional. `{ "port": 8791, "root": "<folder>", "noCache": true }`: one local copy of the site on a fixed port, kept up by `scripts/status_serve.py`. `root` defaults to `status.repo` |
 | `design.source` | Where the designer works (a URL), or empty |
 | `design.changeLogs` | Paths of the designer's change logs inside that source |
 | `design.promptFile` | Where a designer prompt waits to be sent, with `<component>` in it |
@@ -100,8 +103,9 @@ asks the user for them.
   "accounts": ["muhammed", "john"],
   "launch": { "mode": "terminal", "hubMode": "vscode", "script": "launch-as.ps1", "permissionMode": "same-as-hub" },
   "delegation": { "gates": "ui-and-non-ui", "manualVerificationWaiver": "", "pullPush": true },
-  "push": { "main": "user", "statusRepo": true },
-  "status": { "repo": "../plugin-dashboard-status", "file": "status.json", "patcher": "skill", "excludeComponents": [] },
+  "push": { "main": "user", "statusRepo": { "afterHours": "18:00-08:00", "weekends": true, "onRequest": true, "hourly": false } },
+  "status": { "repo": "../plugin-dashboard-status", "file": "status.json", "patcher": "skill", "excludeComponents": [],
+              "localServe": { "port": 8791, "noCache": true } },
   "design": {
     "source": "https://claude.ai/artifact/<id>",
     "changeLogs": ["project/docs/<component>-changes.md"],

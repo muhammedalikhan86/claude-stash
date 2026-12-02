@@ -23,7 +23,8 @@ time, the same clock the limit messages use.
 
 1. **Created** at start-up and Resume, recurring, from hub.json `watch.heartbeatCron`, never from a note.
 2. **One pass:** one `ListAgents`; merge whatever is ready; green counts; answer open questions; nudge any
-   worker idle without a reason (with its next step); patch the status page if points moved; when
+   worker idle without a reason (with its next step); `scripts/queue_check.py`, and the complete status
+   pass (`references/status-page.md`) in a helper when it finds anything; when
    `status.localServe` is set, `scripts/status_serve.py ensure`; `scripts/status_push.py` (it pushes only
    inside the schedule, and says nothing worth reporting when it holds); update the task bar and the
    queue file if anything moved. It is a fallback, not a poll.

@@ -8,18 +8,45 @@ Components in `status.excludeComponents` stay out of every figure.
 raised (the orchestrator's *Sized and on the PMBook the moment it is raised*), so the page is counted
 from the PMBooks, never from numbers in a worker's message.
 
-## "Update the status" means all of it
+## Three records, three jobs
 
-"Update the status", and every worker merge, means every one of these, in one go:
+| Record | Holds | Kept by |
+|---|---|---|
+| PMBook | The detail: every item, its size and its state. An item is marked done here when it is done | The worker's orchestrator |
+| Queue file | Current and future work only: what each worker is on and what comes next | The hub |
+| Status page | The completed picture, bird's eye: counts, velocity, forecast, log | The hub (built by the hooks) |
 
-1. **Live check**: each checkout's live state (log, status, PMBook) first.
-2. **Hub queue**: the queue file (`SKILL.md` §Queue file) matches what the workers were told, and is
-   committed on main.
-3. **Status site**: rebuilt and committed in the status repo, locally. The status hooks do this by
-   themselves after every commit or merge on main that touches the queue file or a PMBook (§The status
-   hooks); "update the status" by hand is `python -I scripts/status_hooks.py run --hub <hub checkout>
-   --force`.
-4. **No push here.** Pushing follows the schedule (§Pushing), never this list.
+The hub never writes an item's state or size into the queue or the status page from memory or from a
+worker's message. Both come from the PMBooks and the checkouts' live state, every time.
+
+## "Update the status" is a complete pass
+
+"Update the status" means the status page **and** the queue file, rebuilt as a whole from the PMBooks.
+Never a surgical edit of the lines that seem to have moved: those leave the rest to go stale. Run it in
+one background helper (Guardrail 6), briefed with these steps:
+
+1. **Live state.** Each checkout's `git log`, `git status` and branch tip; each PMBook on main and on its
+   worker's branch.
+2. **Check the queue.** `python -I scripts/queue_check.py --hub <hub checkout>`. It compares every queue
+   row with the PMBooks and lists STALE (done or withdrawn on main), BUILT (done on a branch, not
+   merged), MISSING (in no PMBook), SIZE (differs) and UNQUEUED (open in a PMBook, no row).
+3. **Rewrite the queue, top to bottom.** Read every line, not only the flagged ones: each worker's
+   `pointer` from its live state; the `>>` marks; every row's size, plain-words item and status/depends-on
+   cell checked against its PMBook row; STALE rows removed; BUILT rows say "waiting merge"; UNQUEUED items
+   added (Grp `X` if not grouped yet); every `## Hub` and designer line still true, or gone; `Updated:`
+   stamped. The PMBook wins every disagreement. A MISSING ID, or an UNQUEUED item that should not be
+   done at all, goes to its owning worker to raise, close or withdraw in its PMBook; the hub never edits a
+   worker's PMBook.
+4. **Run the check again** until it reports nothing but BUILT. Commit the queue file by path on main.
+5. **Status site.** The commit fires the status hooks, which rebuild the page from the PMBooks (§The
+   status hooks). When nothing in the queue changed, `python -I scripts/status_hooks.py run --hub <hub
+   checkout> --force`. Read the end of `.git/status-autopublish.log`: a failed build is reported, not
+   hidden.
+6. **Report** to the user in a few lines: what was stale and is now fixed, what went to which worker, and
+   the new totals. No push here: pushing follows the schedule (§Pushing).
+
+A worker merge runs steps 2-5 for the components the merge touched; the heartbeat runs step 2 and does
+the full pass when it finds anything.
 
 **One rule for the queue copy:** the status hooks own the status repo's copy of the queue file
 (`queue.md`). The hub never copies it by hand, and nothing else writes it. A project note that says

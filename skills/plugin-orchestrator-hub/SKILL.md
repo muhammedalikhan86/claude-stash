@@ -4,7 +4,7 @@ description: The Hub role for a PLUGIN-BASED repository split across several che
 license: MIT
 metadata:
   author: https://github.com/mak100186
-  version: "0.17.0"
+  version: "0.18.0"
   domain: development-workflow
   triggers: be the hub, start the hub, launch the workers, hub mode, show the workers, worker picture, account switch, merge the workers, designer prompt
   role: coordinator
@@ -40,13 +40,14 @@ Read each only when its trigger occurs. They are part of this skill.
 | `references/merging.md` | A worker reports a commit ready to merge, or green counts move |
 | `references/priorities-and-groups.md` | A worker raises an issue, proposes a group, or the user asks for the worker picture or a reorder |
 | `references/designer-loop.md` | A worker asks for design row IDs, design rows pile up, the user asks for the designer prompt, or says "designer is done" |
-| `references/status-page.md` | Story points change (an item raised, resized, done or withdrawn) |
+| `references/status-page.md` | The user says "update the status", or story points change (an item raised, resized, done or withdrawn) |
 | `scripts/launch-workers.ps1` | Opening the worker sessions |
 | `scripts/status_patch.py` | Patching the status page (counts from the PMBooks) |
 | `scripts/pmbook_points.py` | Counting a component's points and unsized rows from its PMBooks |
 | `scripts/status_hooks.py` | Start-up: the git hooks that refresh the status site after each commit on main |
 | `scripts/status_serve.py` | Start-up and every heartbeat: the one local copy of the status site, on its fixed port |
 | `scripts/status_push.py` | Any push of the status repo: it decides from the schedule in hub.json |
+| `scripts/queue_check.py` | Before every queue commit, every heartbeat, and "update the status": queue rows against the PMBooks |
 
 ## Guardrails (hard rules, every turn)
 
@@ -250,7 +251,10 @@ The hub has kept forgetting it, so it is part of every turn, not a nicety.
 ## Queue file
 
 The queue file (hub.json `paths.queue`, default `.claude/queue.md`, in the hub checkout) holds the hub's
-**current direction for every worker**. The user reads it to see the plan at a glance and answers from
+**current direction for every worker**: current and future work only. Done work is in the PMBook (the
+detail, which the worker's orchestrator marks) and on the status page (the bird's-eye view of what is
+complete); never in the queue. Every size and state in it is taken from the PMBook, never from memory
+or a worker's message (`references/status-page.md` §Three records). The user reads it to see the plan at a glance and answers from
 it ("move X to group 2"). It replaces any hand-kept queue the user had (a desktop text file and the
 like). The task bar shows what is happening now; the queue file shows what comes next.
 
@@ -279,9 +283,14 @@ like). The task bar shows what is happening now; the queue file shows what comes
    refresh the status site's copy by themselves; the hub never copies the queue file by hand.
 4. **Check before ending a turn,** with the task bar (§Task bar step 3): did a worker's direction move
    this turn? Then the queue file says so.
-5. **Account switch.** The hand-over points at the queue file, and the next hub reads it at Resume
+5. **Check before every commit of it:** `python -I scripts/queue_check.py --hub <hub checkout>` must
+   report nothing but BUILT rows. A small direction change may be a small edit, but the check covers the
+   whole file, so a stale row elsewhere is fixed in the same commit. "Update the status" is always the
+   complete pass (`references/status-page.md` §"Update the status" is a complete pass), never a small
+   edit.
+6. **Account switch.** The hand-over points at the queue file, and the next hub reads it at Resume
    (`references/state-and-switch.md`) and keeps it current.
-6. **Missing file** → create it at start-up from live state and the PMBook queues, commit it, and tell
+7. **Missing file** → create it at start-up from live state and the PMBook queues, commit it, and tell
    the user in ⚪ FYI.
 
 ## Testing: the hub alone decides the entire suite

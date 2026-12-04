@@ -13,7 +13,10 @@ HEAD; each worker checkout's commits and uncommitted files; the merge commits on
 Item rows (any table with an ID column):
   STALE       the item is Done/Fixed/Closed or Withdrawn/Folded/... on main: the row must go
   BUILT       done on a worker branch, not merged yet: the row may stay only as "waiting merge"
-  MISSING     the ID is in no PMBook: fix the ID, or raise the item in its PMBook first
+  MISSING     the ID is in no PMBook in any checkout (main, each checkout's HEAD and branch tip, and its
+              uncommitted files; every component's PMBooks are read in every checkout, since rows are
+              raised at build and often in another component's checkout). A row whose Status says
+              "PMBook row with the code" is listed as RAISED AT BUILD instead, not a finding
   SIZE        the row's Size differs from the PMBook's
   UNQUEUED    open in a PMBook, but no queue row names it: add it, or close or withdraw it in its PMBook
 Status claims (worker sections):
@@ -68,6 +71,7 @@ WAIT_RE = re.compile(r'\b(?:after|follows?|following)\s+(?:the\s+)?UAT\s+(\d+)\b
 TAG_RE = re.compile(r'^\s*(?:(UAT)\s+(\d+)|(Wishlist)|(Later))\s*:', re.I)
 BLOCK_RE = re.compile(r'^\s*\*\*\s*(?:UAT\s+(\d+)|(Wishlist))\b[^*]*\*\*(.*)$', re.I)
 NUM_RE = re.compile(r'^\s*\d+\.\s+(.*)$')
+AT_BUILD_RE = re.compile(r'pmbook row\b[^|]*\bwith (?:the|its) code', re.I)
 UPDATED_RE = re.compile(r'^Updated:\s*(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2})', re.M)
 
 
@@ -78,10 +82,15 @@ def git(cwd, *a):
 
 def items(root, rev, pmbooks):
     """id -> (state, size, file) for every item row; state is done, excluded or open."""
+    """rev None = the working files, uncommitted edits included (archives are read at HEAD)."""
     out = {}
     for p in pmbooks:
-        for f in pp.archive_paths(root, rev, p) + [p]:
-            text = pp.git_show(root, rev, f)
+        for f in pp.archive_paths(root, rev or 'HEAD', p) + [p]:
+            if rev is None and f == p:
+                fp = os.path.join(root, *p.split('/'))
+                text = open(fp, encoding='utf-8', errors='replace').read() if os.path.isfile(fp) else None
+            else:
+                text = pp.git_show(root, rev or 'HEAD', f)
             if text is None:
                 continue
             for section, header, cells in pp.rows(text):
@@ -90,13 +99,12 @@ def items(root, rev, pmbooks):
                 if not re.search(r'[A-Za-z0-9]', rid):
                     continue
                 if 'status' in header:
-                    st = pp.clean(row.get('status', '')).lower()
+                    state = pp.state_of(row.get('status', ''))
                 elif section.lower().startswith('spike log'):
                     rec = pp.clean(row.get('recommendation', '')).lower()
-                    st = 'open' if rec in ('', '-', '—') or rec.startswith('in progress') else 'done'
+                    state = 'open' if rec in ('', '-', '—') or rec.startswith('in progress') else 'done'
                 else:
                     continue
-                state = 'done' if pp.DONE.match(st) else 'excluded' if pp.EXCLUDED.match(st) else 'open'
                 # A later file (the live PMBook after its archives) wins for the same ID.
                 out[rid] = (state, pp.size_of(row.get('size', '')), f)
     return out
@@ -119,6 +127,23 @@ def ids_in(text, known):
                 prefix = parts[0]
         if cand in known and cand not in out:
             out.append(cand)
+    return out
+
+
+RANGE_RE = re.compile(r'\b([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*)-(\d+)\s+(?:to|-|–)\s+(?:\1-)?(\d+)(?:\s*\((odd|even)\))?')
+
+
+def ids_of_cell(text, known):
+    """ids_in plus ranges in an ID cell: "OFA-B-469 to OFA-B-505 (odd)" names every known ID between."""
+    out = ids_in(text, known)
+    for m in RANGE_RE.finditer(text or ''):
+        head, lo, hi, par = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4)
+        for n in range(lo, hi + 1):
+            if par and n % 2 != (1 if par == 'odd' else 0):
+                continue
+            for cand in (f'{head}-{n}', f'{head}-{n:03d}'):
+                if cand in known and cand not in out:
+                    out.append(cand)
     return out
 
 
@@ -213,16 +238,35 @@ def main():
     comps = cfg['components']
 
     on_main, on_branch = {}, {}
+    all_books = []
     for c in comps:
         if c['name'] in excl:
             continue
         books = c.get('statusPmbooks') or [c['pmbook']]
+        all_books += [b for b in books if b not in all_books]
         on_main.update(items(hub, main_rev, books))
+    # Rows are raised at build, often for another component's PMBook and often before the commit: read
+    # every PMBook in every checkout, at its HEAD, its branch tip and its working files.
+    seen_co = set()
+    _, main_tip = git(hub, 'rev-parse', main_rev)
+    for c in comps:
         co = os.path.normpath(os.path.join(hub, c.get('checkout', '.')))
-        if os.path.isdir(co):
-            for rid, v in items(co, 'HEAD', books).items():
+        if co in seen_co or not os.path.isdir(co):
+            continue
+        seen_co.add(co)
+        done_shas = {main_tip.strip()}  # main is read above; each commit once
+        for rev in ('HEAD', c.get('branch')):
+            rc, sha = git(co, 'rev-parse', '-q', '--verify', f'{rev}^{{commit}}') if rev else (1, '')
+            if rc or sha.strip() in done_shas:
+                continue
+            done_shas.add(sha.strip())
+            for rid, v in items(co, sha.strip(), all_books).items():
                 if v[0] != 'open' or rid not in on_branch:
                     on_branch[rid] = v
+        dirty = [b for b in all_books if b in set(porcelain(co, all_books))]  # uncommitted PMBook edits only
+        for rid, v in (items(co, None, dirty) if dirty else {}).items():
+            if v[0] != 'open' or rid not in on_branch:
+                on_branch[rid] = v
     known = set(on_main) | set(on_branch)
     _, merges = git(hub, 'log', '--merges', '--format=%B', '-n', '5000', main_rev)
     merged_ids = set(ids_in(merges, known))
@@ -253,12 +297,17 @@ def main():
         if not re.search(r'[A-Za-z0-9]', rid) or rid.startswith('('):
             continue
         named.add(rid)
-        named.update(ids_in(rid, known))
+        named.update(ids_of_cell(rid, known))
         sec = row['_section']
         m, b = on_main.get(rid), on_branch.get(rid)
         if m is None and b is None:
-            if not ids_in(rid, known):
-                find('MISSING', f'{rid} ({sec})', 'in no PMBook')
+            if ids_in(rid, known):
+                continue
+            if AT_BUILD_RE.search(status_cell(row)):
+                print(f'{"RAISED AT BUILD":<18} {rid} ({sec}): no PMBook row yet; the row says it lands with the code')
+            else:
+                find('MISSING', f'{rid} ({sec})', 'in no PMBook in any checkout (committed or not); raise its row, '
+                                                 'or say "PMBook row with the code" in its Status when it is raised at build')
             continue
         if m and m[0] != 'open':
             find('STALE', f'{rid} ({sec})', f'{m[0]} on {main_rev} ({m[2]}); remove the row')
@@ -333,7 +382,8 @@ def main():
         if not c:
             continue
         where = f'line {row["_line"]} ({row["_section"].split("(")[0].strip()})'
-        ids = ids_in(row.get('id', ''), known)
+        ids = ids_of_cell(row.get('id', ''), known)
+        is_range = bool(RANGE_RE.search(row.get('id', '')))
         item = row.get('item', '')
         status = status_cell(row)
         t = TAG_RE.match(pp.clean(item) or item)
@@ -344,7 +394,7 @@ def main():
             if released is not None and n_ <= released:
                 find('RELEASE TAG', where, f'tagged UAT {n_}, already released: retag it or remove the row')
             else:
-                for rid in ids:
+                for rid in ([] if is_range else ids):  # a range row's release block names the work, not each ID
                     if n_ not in plan_ids.get(rid, set()):
                         find('PLAN MISMATCH', where, f'{rid} is tagged UAT {n_} but is not in the UAT {n_} block')
         low = status.lower()

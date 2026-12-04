@@ -31,6 +31,7 @@ for _s in (sys.stdout, sys.stderr):
 
 DONE = re.compile(r'^(done|fixed|closed)\b')
 EXCLUDED = re.compile(r'^(withdrawn|not needed|folded|moved|split into|duplicate|superseded)\b')
+ITEM_ID = re.compile(r'^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+$')  # OFA-B-485, ADVISOR-DASHBOARD-F-197, REL-012
 ENGINEERING = '[engineering]'  # row tag: engineering-only work, shown as "found during build"
 
 
@@ -59,7 +60,7 @@ def size_of(cell):
 def rows(text):
     """Yield (section, header, cells) for every row of an item table: an ID column plus a Size or a
     Status column (an Open Items table, with neither, is not an item table)."""
-    section, header, last = '', None, None
+    section, header, last, item_header = '', None, None, None
     lines = text.splitlines()
     is_sep = lambda s: s.startswith('|') and set(s.replace('|', '').strip()) <= set('-: ')
     for i, line in enumerate(lines):
@@ -82,7 +83,30 @@ def rows(text):
         if is_sep(s):
             continue
         if 'id' in header and ('size' in header or 'status' in header):
+            item_header = header
             yield section, header, cells
+        elif item_header and len(cells) == len(item_header) and ITEM_ID.match(clean(cells[0])):
+            # An item row pasted under the next table (e.g. Bug Log rows added below the Dependencies
+            # table): its own shape and an item ID in the first cell say it belongs to the last item table.
+            yield section, item_header, cells
+
+
+def state_of(status_cell):
+    """done, excluded or open for a Status cell. The cell's first word decides; when that is not a final
+    state, a bold final state anywhere in the cell ("Built ... **Done 2026-12-04**") wins, the last one."""
+    st = clean(status_cell).lower()
+    if DONE.match(st):
+        return 'done'
+    if EXCLUDED.match(st):
+        return 'excluded'
+    marks = re.findall(r'\*\*\s*`?([A-Za-z][A-Za-z ]*)', status_cell or '')
+    for m in reversed(marks):
+        m = m.strip().lower()
+        if DONE.match(m):
+            return 'done'
+        if EXCLUDED.match(m):
+            return 'excluded'
+    return 'open'
 
 
 def count(root, rev, pmbooks):
@@ -107,17 +131,17 @@ def count(root, rev, pmbooks):
                 continue
             seen.add((rid, f))
             if 'status' in header:
-                st = clean(row.get('status', '')).lower()
+                state = state_of(row.get('status', ''))
             elif section.lower().startswith('spike log'):
                 rec = clean(row.get('recommendation', '')).lower()
-                st = 'open' if rec in ('', '-', '—') or rec.startswith('in progress') else 'done'
+                state = 'open' if rec in ('', '-', '—') or rec.startswith('in progress') else 'done'
             else:
                 out['uncounted'].append(f'{f} §{section}: {rid} (no Status column)')
                 continue
-            if EXCLUDED.match(st):
+            if state == 'excluded':
                 continue
             size = size_of(row.get('size', ''))
-            done = bool(DONE.match(st))
+            done = state == 'done'
             if size is None:
                 (out['unsizedDone'] if done else out['unsizedOpen']).append(f'{rid} ({f})')
                 continue

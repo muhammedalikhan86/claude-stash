@@ -2,19 +2,24 @@
 
 usage:
     python -I status_release.py --hub <hub checkout> --html <changelog draft.html>
-                                [--name "UAT 12 deployment"] [--from 2026-12-02T15:40] [--dry-run]
+                                [--name "UAT 12 deployment"] [--from 2026-12-02T15:40] [--commit <sha>]
+                                [--dry-run]
 
 The hub writes only the changelog wording (one HTML page, in business words). This script does the rest:
 
   1. copies the page into the status repo as <dir>/<date>-<slug>-<n>.html (n = the next number there);
   2. prints it to <same name>.pdf with headless Edge or Chrome;
-  3. adds {"name", "from", "html", "pdf"} to the "releases" list of the notes file;
+  3. adds {"name", "from", "commit", "html", "pdf"} to the "releases" list of the notes file;
   4. commits the page and the PDF (by path), then publishes the status site (hub.json `status.publish`,
      or the skill's patcher) under the status hooks' lock, which commits the notes file;
   5. runs status_push.py, which pushes only when hub.json's push.statusRepo schedule allows.
 
---name defaults to the next "UAT <k> deployment" after the last row; --from defaults to now, machine
-clock, as YYYY-MM-DDTHH:MM. A name already in the log is refused. Ends with one line the hub copies into
+--name defaults to the next "UAT <k> deployment" after the last row. --from and --commit default to the
+latest entry of the release log (hub.json paths.releases, default docs/releases.md; newest first): its
+"Deployed YYYY-MM-DD (HH:MM" start and its "from commit `<sha>`". That entry must be this release (the
+hub records the release first): when its heading's number is not the name's, or either value is missing,
+the script stops instead of guessing. Pass --from / --commit only to correct a log that cannot be fixed.
+A name already in the log is refused. Ends with one line the hub copies into
 its release report: "DEPLOY LOG UPDATED: ..." or "DEPLOY LOG NOT UPDATED: <why>" (exit 1).
 
 hub.json `status.deployLog` (all optional): {"notes": "uat-notes.json", "dir": "changelogs",
@@ -60,6 +65,25 @@ def browser():
     return None
 
 
+def release_entry(hub, cfg):
+    """(uat number, 'YYYY-MM-DDTHH:MM' or None, sha or None, path) of the release log's latest entry."""
+    path = os.path.join(hub, (cfg.get('paths') or {}).get('releases') or 'docs/releases.md')
+    if not os.path.isfile(path):
+        return None, None, None, path
+    with open(path, encoding='utf-8') as f:
+        text = f.read()
+    heads = list(re.finditer(r'^##\s+(.*)$', text, re.M))
+    if not heads:
+        return None, None, None, path
+    end = heads[1].start() if len(heads) > 1 else len(text)
+    body = text[heads[0].end():end]
+    k = re.search(r'\bUAT\s+(\d+)\b', heads[0].group(1))
+    d = re.search(r'Deployed\s+(\d{4}-\d{2}-\d{2})\**\s*\((\d{1,2}):(\d{2})', body)
+    c = re.search(r'from commit\s+`([0-9a-f]{7,40})`', body)
+    when = f'{d.group(1)}T{int(d.group(2)):02d}:{d.group(3)}' if d else None
+    return (int(k.group(1)) if k else None), when, (c.group(1) if c else None), path
+
+
 def git(repo, *a):
     return subprocess.run(['git', '-C', repo, *a], capture_output=True, text=True, encoding='utf-8')
 
@@ -96,7 +120,20 @@ def main():
         name = name_fmt.format(k=max(ks, default=0) + 1)
     if any(r.get('name') == name for r in rows):
         fail(f'"{name}" is already in {notes_rel}')
-    when = arg(a, '--from', f'{now:%Y-%m-%dT%H:%M}')
+    k_name = re.search(r'(\d+)', name)
+    k_log, log_when, log_sha, log_path = release_entry(hub, cfg)
+    when, sha = arg(a, '--from'), arg(a, '--commit')
+    if not (when and sha):
+        if k_log is None:
+            fail(f'no release entry in {log_path}: record the release there first (SKILL.md, After a release)')
+        if k_name and int(k_name.group(1)) != k_log:
+            fail(f'the latest entry in {log_path} is UAT {k_log}, not "{name}": record this release first')
+        when = when or log_when
+        sha = sha or log_sha
+        if not when:
+            fail(f'the UAT {k_log} entry in {log_path} has no "Deployed YYYY-MM-DD (HH:MM" line')
+        if not sha:
+            fail(f'the UAT {k_log} entry in {log_path} has no "from commit `<sha>`"')
     if not re.fullmatch(r'\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?', when):
         fail(f'--from must be YYYY-MM-DD or YYYY-MM-DDTHH:MM, not {when}')
 
@@ -106,7 +143,7 @@ def main():
     n = max(ns, default=0) + 1
     base = f'{folder}/{when[:10]}-{slug}-{n}'
     html_rel, pdf_rel = base + '.html', base + '.pdf'
-    row = {'name': name, 'from': when, 'html': html_rel, 'pdf': pdf_rel}
+    row = {'name': name, 'from': when, 'commit': sha, 'html': html_rel, 'pdf': pdf_rel}
     print(f'row: {json.dumps(row)}')
     if dry:
         print('dry run: nothing written')
@@ -147,7 +184,7 @@ def main():
     p = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'status_push.py'), '--hub', hub],
                        capture_output=True, text=True, encoding='utf-8')
     push = (p.stdout + p.stderr).strip().splitlines()
-    print(f'DEPLOY LOG UPDATED: {name} from {when}, {html_rel} + .pdf, status repo {head}; '
+    print(f'DEPLOY LOG UPDATED: {name} from {when} (commit {sha}), {html_rel} + .pdf, status repo {head}; '
           f'push: {push[-1] if push else "no output"}')
 
 

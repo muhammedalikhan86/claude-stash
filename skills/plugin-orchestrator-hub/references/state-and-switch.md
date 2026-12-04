@@ -36,8 +36,9 @@ Newest day at the bottom. A worker that meets a question checks this file before
 2. If the user pointed you at the previous account's folder (e.g. `~/.claude-<old>/projects/<project>/memory`),
    read its `MEMORY.md` index and the entries it marks as hub entries. Do not copy them; read them in place.
 3. Read live state for every component (above).
-4. Read the queue file (`paths.queue`) and check it against the live state you just read; correct
-   any row live state contradicts. Missing → create it (`SKILL.md` §Queue file step 6).
+4. Read the queue file (`paths.queue`) and reconcile it against the live state you just read
+   (`SKILL.md` §Queue file step 3): every line, top to bottom, until `scripts/queue_check.py` reports
+   nothing. Missing → create it (`SKILL.md` §Queue file step 8).
 5. Read the session note, then the hub operations file, then the rulings log tail.
    - **Rulings log missing** → create it at `paths.rulingsLog` in the format above, from the rulings
      the session note and the hub operations file hold (look for "standing rulings" or "rulings"

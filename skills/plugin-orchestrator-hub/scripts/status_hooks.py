@@ -9,8 +9,9 @@ usage:
 
 install writes two small shell hooks. An existing hook that this script did not write is kept as
 <name>.local and still runs first. Each hook:
-  1. runs `precheck` in the foreground: when hub.json `status.precheck` is set, that command runs in the
-     status repo and a failure is printed to the committer's terminal as "STATUS NOT PUBLISHED: ...";
+  1. runs `precheck` in the foreground: the queue gate (queue_check.py --no-precheck, unless hub.json
+     `status.queueGate` is false), then, when hub.json `status.precheck` is set, that command in the status
+     repo; any finding or failure is printed to the committer's terminal as "STATUS NOT PUBLISHED: ...";
   2. runs `run` in the background, so the commit returns at once. `run` writes its own log,
      <hub>/.git/status-autopublish.log; a crash of the script itself lands in status-autopublish.err.
 
@@ -24,6 +25,9 @@ run:
     expressions) has uncommitted changes in the hub checkout, then builds from the newest commit, so a
     commit made while the queue is mid-edit publishes once the queue is committed, instead of failing;
   - skips the build when the newest commit was already published by an earlier run (unless --force);
+  - refuses to build while queue_check.py has findings (the queue gate, unless `status.queueGate` is
+    false): the queue page and the counts are generated from the queue file and the PMBooks only, so a
+    stale queue is never published; the findings go into the failure marker;
   - `status.publish` set: runs that command in the status repo. Placeholders: {log} the log line,
     {hub} the hub checkout, {scripts} this folder, {date} today. Example:
         python -I scripts/publish-status.py "{log}" --hub "{hub}" --patcher-dir "{scripts}"
@@ -144,10 +148,25 @@ def fill(cmd, log, hub, now):
                                   date=f'{now:%Y-%m-%d}'), posix=True)
 
 
+def queue_gate(hub, cfg):
+    """(ok, findings text). The queue file must pass queue_check.py before anything is published."""
+    if cfg.get('status', {}).get('queueGate', True) is False:
+        return True, ''
+    r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'queue_check.py'), '--hub', hub, '--no-precheck'],
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
+    lines = [l for l in (r.stdout + r.stderr).splitlines() if not l.startswith(('BUILT', 'note:'))]
+    return r.returncode == 0, '\n'.join(lines)
+
+
 def precheck(hub, merge):
     cfg = load(hub)
     if not should_run(hub, cfg, merge, False):
         return
+    ok, found = queue_gate(hub, cfg)
+    if not ok:
+        tail = '\n'.join(found.strip().splitlines()[-15:])
+        print('STATUS NOT PUBLISHED: the queue has findings; reconcile it (SKILL.md, Queue file step 3), '
+              f'then commit it again:\n{tail}', file=sys.stderr)
     st = cfg['status']
     if not st.get('precheck'):
         return
@@ -260,8 +279,12 @@ def run(hub, merge, force):
             return
         log = f'auto: hub {cfg["hub"].get("mainBranch", "main")} {sha}'
         say(f'--- {now:%Y-%m-%d %H:%M:%S} {log} ({", ".join(hits)})')
+        ok, found = (True, '') if blockers else queue_gate(hub, cfg)
         if blockers:
             code, out = 1, f'gave up after {WAIT_SECONDS // 60} minutes: {", ".join(blockers)} still uncommitted\n'
+        elif not ok:
+            code, out = 1, ('not published: the queue has findings (queue_check.py); reconcile the queue file and '
+                            f'commit it again:\n{found}\n')
         else:
             code, out = build(hub, cfg, log, now)
         say(out)

@@ -4,7 +4,7 @@ description: The Hub role for a PLUGIN-BASED repository split across several che
 license: MIT
 metadata:
   author: https://github.com/mak100186
-  version: "0.21.0"
+  version: "0.22.0"
   domain: development-workflow
   triggers: be the hub, start the hub, launch the workers, hub mode, show the workers, worker picture, account switch, merge the workers, designer prompt
   role: coordinator
@@ -53,16 +53,21 @@ Read each only when its trigger occurs. They are part of this skill.
 | `scripts/status_push.py` | Any push of the status repo: it decides from the schedule in hub.json |
 | `scripts/release_when_pushed.py` | A release waiting on the user's push: waits, re-checks, runs it (§After a release) |
 | `scripts/status_release.py` | Right after every release, in the same turn: deploy-log page, PDF, row, publish (§After a release) |
-| `scripts/merge_probe.py` | Every heartbeat, every Integration announcement, after every merge: conflicts and moved docs, before the gates (`references/merging.md` §Catching conflicts early) |
+| `scripts/merge_probe.py` | Before every merge (`--strict`, with the dirty-tree overlap), every heartbeat, every Integration announcement, after every merge: conflicts, overlap with uncommitted files, moved docs (`references/merging.md`) |
 | `scripts/doc_conflicts.py` | A doc merge conflict (changelog, history, version numbers), for the hub or a worker (`references/merging.md` §Doc conflicts) |
-| `scripts/queue_check.py` | Before every queue commit, every heartbeat, and "update the status": queue rows against the PMBooks |
+| `scripts/queue_check.py` | Before every queue commit, every heartbeat, and "update the status": every queue line against live state (PMBooks, checkouts, main, the release log); the status hooks refuse to publish while it has findings (§Queue file) |
 
 ## Guardrails (hard rules, every turn)
 
 1. **Never** push the main branch, create, delete or switch a branch, deploy, `git stash`,
-   `git checkout --`, `git reset`, `git restore`, rebase, or force anything. Give the user the push
-   command instead (`references/merging.md` §Push). The one deploy allowed is a release hub.json
-   `delegation` hands the hub, run when the user asks (§After a release).
+   `git checkout --`, `git reset` (`--merge` included), `git restore`, rebase, `git merge --abort`,
+   `git rebase --abort`, or force anything. An abort or reset in the hub checkout throws away whatever
+   is staged there, and an in-hub worker's staged files have been lost that way. So the hub never starts
+   a merge that can conflict: `scripts/merge_probe.py --strict <worker>` must show no CONFLICT and no
+   DIRTY OVERLAP first (`references/merging.md`), and a conflict goes back to the worker ("merge main
+   in, resolve, re-send"); the hub never resolves or aborts one. Give the user the push command instead
+   (`references/merging.md` §Push). The one deploy allowed is a release hub.json `delegation` hands the
+   hub, run when the user asks (§After a release).
 2. **Pushing the status repo** (`status.repo` in hub.json) is the one push the hub makes itself, and
    only through `scripts/status_push.py`, which pushes when hub.json's `push.statusRepo` schedule allows
    it (after hours, on the user's word, or hourly) and prints "held" otherwise. Status commits are local
@@ -161,6 +166,9 @@ Each incoming worker message is one of these. Act, update the task bar (§Task b
 direction moved, the queue file (§Queue file), reply to the worker
 in one line, and say nothing to the user unless the last column says so.
 
+**Every queue update is a reconcile, never an append** (§Queue file): the hub re-checks every line of
+the queue against live state and fixes or deletes what is stale before it adds the new fact.
+
 **Every hand-out is a queue row, in the same turn.** Any message that gives a worker work — a go, a
 group, a routed item, a one-off job such as a designer sync — has its queue row written and committed in
 the same turn, before the reply. No row = not sent: a worker busy on a job with no row shows as idle on
@@ -182,7 +190,7 @@ cannot (`references/status-page.md` §The status hooks).
 | Next-group proposal | Regroup by `references/priorities-and-groups.md` §Group planning and give the go yourself; never ask the user | No (one FYI line at most) |
 | A worker starting or finishing items one at a time (one item per run, or a finalize per item) | Stop it at its next safe point and regroup its queue (Guardrail 11), unless the item is urgent | No |
 | Gate (Reviewer PASS etc.) | Approve within `delegation`; else ask the user | Only if it went to the user |
-| "Committed, ready to merge" | Merge (`references/merging.md`), green counts, status patch, wake any worker waiting on it, then in helpers the strict after-group disparity check (`references/priorities-and-groups.md`) and, when §Testing decides one is needed, the full test run (`references/merging.md` §Full run after merge) | Milestone line only |
+| "Committed, ready to merge" | `merge_probe.py --strict <worker>` first: CONFLICT → back to the worker ("merge main in, resolve, re-send"); DIRTY OVERLAP → ask the session that owns those files to commit or park them (`references/merging.md` §Parking an in-hub worker). Both clean → merge (`references/merging.md`), green counts, status patch, wake any worker waiting on it, then in helpers the strict after-group disparity check (`references/priorities-and-groups.md`) and, when §Testing decides one is needed, the full test run (`references/merging.md` §Full run after merge) | Milestone line only |
 | "Integration: <tier>, ~N min, waiting on it: <x>" | `merge_probe.py` for that worker, then answer at once by §Testing items 2-3: "go", "downscope: affected — <why>", or "after merge", prefixed "merge main in first" when the probe shows CONFLICT or DOCS MOVED; a check timer when N ≥ 20 and something waits | Yes, in 🟡, when the user is the one waiting |
 | "Full suite: suggested — <why>" (alone or in a ready-to-merge message) | Decide by §Testing: run it after the merge, order "run full before merge: <why>", or record "not needed — <why>" in the rulings log | Only if a full run goes red |
 | Design row IDs request | Hand them out (`references/designer-loop.md` §Row IDs) | No |
@@ -190,6 +198,7 @@ cannot (`references/status-page.md` §The status hooks).
 | Shared-file change request | Make it in the hub checkout (or give it to the worker that owns shared files) | No |
 | Needs a restart / test data / ports | §Stack and environment | Yes, if a restart is needed |
 | "Parked <hash>" | Merge, note it for the switch | At the switch |
+| "Parked <patch path>" (an in-hub worker's uncommitted work, set aside for a release or a merge) | Check the patch file exists and its files are clean, put the full path in its queue row, carry on with the release or merge; afterwards give the worker the go to re-apply | No |
 
 **Every ruling** the hub makes or relays goes into the rulings log (`paths.rulingsLog`) in the same turn:
 date, who ruled (user or hub), the rule in one line, which items it touched. Workers and the next hub
@@ -287,47 +296,94 @@ The hub has kept forgetting it, so it is part of every turn, not a nicety.
 
 The queue file (hub.json `paths.queue`, default `.claude/queue.md`, in the hub checkout) holds the hub's
 **current direction for every worker**: current and future work only. Done work is in the PMBook (the
-detail, which the worker's orchestrator marks) and on the status page (the bird's-eye view of what is
-complete); never in the queue. Every size and state in it is taken from the PMBook, never from memory
-or a worker's message (`references/status-page.md` §Three records). The user reads it to see the plan at a glance and answers from
-it ("move X to group 2"). It replaces any hand-kept queue the user had (a desktop text file and the
-like). The task bar shows what is happening now; the queue file shows what comes next.
+detail, which the worker's orchestrator marks), in the release log, and on the status page (the
+bird's-eye view of what is complete); never in the queue. The user reads it to see the plan at a glance
+and answers from it ("move X to group 2"). It replaces any hand-kept queue the user had (a desktop text
+file and the like). The task bar shows what is happening now; the queue file shows what comes next.
 
-1. **Shape.**
+**Live state is the source; the queue is derived from it.** Every size and state in it is taken from the
+PMBook and the checkouts, never from memory or a worker's message (`references/status-page.md` §Three
+records). The status page's points, the status site's queue page and the status repo's `queue.md` copy
+are built from the queue file and the PMBooks only, by the status hooks; nobody edits them by hand.
+
+1. **Shape.** Only these `## ` sections, in this order; anything else is moved into one of them or
+   deleted (no side lists such as "Runbook notes": each point is a row, or it is gone):
    - A title, one line on what the file is, and `Updated: <date time>` (the project's own date rule
-     applies).
-   - First, a short `## Hub` section: the hub's own work, anything time-boxed (an account-switch plan, a
-     stack window), and any command waiting for the user (the push command, for one). There is no
-     `## Now` section.
-   - Then one section per worker: `## <Worker> (pointer: <current item or state, e.g. parked <hash>>)`, then a
-     table:
+     applies; never older than the file's last commit).
+   - `## Hub`: the hub's own work, anything time-boxed (an account-switch plan, a stack window), and any
+     command waiting for the user (the push command, for one). `### ` sub-headings inside it are fine.
+     There is no `## Now` section.
+   - `## Release plan` (required): one block per upcoming release, `**UAT <n>**` for the next and the
+     one after, then `**Wishlist**` (no release). Each block lists its items in three numbered kinds:
+     `On main: ...` (merged, ships with it), `Still to merge: ...` (built or building) and planned
+     (everything else). The last release that has gone out is one line: `**UAT <n>** (released <date
+     time>; <parts>): see <paths.releases>.` Older releases are not listed.
+   - `## Designer rows` (rows out with the designer, not yet back) and `## Go-live` (the hub-owned
+     release items), when the project has them.
+   - One section per worker: `## <Worker> (pointer: <current item or state>)`, then a table:
 
      | # | Grp | ID | Item | Size | Status / depends on |
      |---|---|---|---|---|---|
 
      The test tier the hub set for each group (§Testing item 1) goes in the Status cell of the group's
-     first row (`tier: affected`).
-     `>>` in the `#` column marks the item(s) the worker is on now. `Grp` is the group the hub approved
-     (1 runs first; `X` = not grouped yet). `Item` is in plain words, not the PMBook title.
-   - Under each table, any parity-list lines. **No `Done <date>:` lines**: one home per fact, and done
-     work lives only in the PMBook. A finished item leaves the table.
-2. **When to update it.** In the same turn as, and before the reply to: every go, park, unpark,
-   reorder, group approval, ruling that moves an item, routed follow-up (a shell change's follow-ups
-   become rows in each affected component's table), and merge that finishes an item (its row is
-   removed). Only what the hub has told the workers goes in, never a worker's own plan.
-3. **Commit it** by path only, in the hub's normal flow (commit on `hub.workBranch`, fast-forward main).
+     first row (`tier: affected`). `>>` in the `#` column marks the item(s) the worker is on now. `Grp`
+     is the group the hub approved (1 runs first; `X` = not grouped yet). `Item` is in plain words, not
+     the PMBook title, and **starts with its release tag**: `UAT 20: ...`, `Wishlist: ...`, or
+     `Later: ...` when no release is planned for it yet. A row tagged `UAT <n>` appears in that
+     release's block, and every ID in a block has a row or is on main.
+   - **Every Status cell is a claim live state proves:** `Building` = the worker's checkout has
+     unmerged commits or uncommitted work (or a live stage message); `Ready <sha>` = that commit exists
+     in the worker's checkout and is not on main; `Parked <full patch path>` = that file exists. `Merged`
+     never appears: a merged item leaves the worker's table and is listed under `On main` in its
+     release's block.
+   - **No `Done <date>:` lines**: one home per fact. A finished item leaves the table.
+2. **When to update it.** In the same turn as, and before the reply to: every go, park, unpark, reorder,
+   group approval, ruling that moves an item, routed follow-up (a shell change's follow-ups become rows
+   in each affected component's table), merge, release, finished job, and settled question. Only what
+   the hub has told the workers goes in, never a worker's own plan.
+3. **Every update is a reconcile pass, never an append.** The old habit (append or edit the one line the
+   hub is thinking about, leave the rest) let the file go stale. Each update, however small:
+   1. **Read live state:** each worker checkout's `git log <main>..HEAD` and `git status`, the PMBooks,
+      the release log (`paths.releases`), and the hub's own `git log`.
+   2. **Read the whole file, top to bottom**, and check every line against it: the `## Hub` items, the
+      Release plan, the designer section, every worker row and its Status cell, each pointer, the `>>`
+      marks, `Updated:`. Fix each line live state contradicts; delete each line that is no longer true
+      or no longer future work.
+   3. **Removal is part of every event:**
+      - a merge removes the item's worker row and moves the item to its release's `On main` line;
+      - a release collapses that release's block to its one-line pointer, drops the release before it,
+        and moves every "after UAT <n>" wait forward (the wait is over: the row says what it waits on
+        now, or nothing);
+      - a ruling that settles a question removes the question everywhere it appears (Hub list, rows,
+        "waiting on" lines);
+      - a finished job (a sync, a stack window, a check) removes its row.
+   4. **Then** add the new fact. Adding is the last step, never the only one.
+   5. `python -I scripts/queue_check.py --hub <hub checkout>` must report **no findings** (BUILT rows,
+      shown as "waiting merge", are the only lines allowed). Fix and re-run until it does.
+   The heartbeat runs the same pass (`references/timers.md` §Heartbeat).
+4. **Commit it** by path only, in the hub's normal flow (commit on `hub.workBranch`, fast-forward main).
    Small commits are fine: `docs(hub): queue, <what moved>`. The status hooks (Start-up step 10) then
-   refresh the status site's copy by themselves; the hub never copies the queue file by hand.
-4. **Check before ending a turn,** with the task bar (§Task bar step 3): did a worker's direction move
-   this turn? Then the queue file says so.
-5. **Check before every commit of it:** `python -I scripts/queue_check.py --hub <hub checkout>` must
-   report nothing but BUILT rows. A small direction change may be a small edit, but the check covers the
-   whole file, so a stale row elsewhere is fixed in the same commit. "Update the status" is always the
-   complete pass (`references/status-page.md` §"Update the status" is a complete pass), never a small
-   edit.
-6. **Account switch.** The hand-over points at the queue file, and the next hub reads it at Resume
+   refresh the status site by themselves, and **refuse to publish while `queue_check.py` has findings**
+   ("STATUS NOT PUBLISHED" at the commit, then the failure marker that the PostToolUse hook keeps in the
+   hub's context; hub.json `status.queueGate: false` turns the refusal off). The hub never copies the
+   queue file by hand.
+5. **What `queue_check.py` checks** (exit 1 on any finding): STALE (a row whose item is done or withdrawn
+   on main), MISSING (an ID in no PMBook), SIZE (differs from the PMBook), UNQUEUED (open in a PMBook, no
+   row), STALE WAIT ("after UAT <n>" / "follows UAT <n>" where UAT n is already released), STALE STATE
+   (Building/Ready/Built on an item already on main, or Building with nothing unmerged or uncommitted in
+   the worker's checkout), MERGED BUT LISTED (a `Merged` status, or a `Ready <sha>` already on main),
+   READY SHA MISSING (the sha is not in the worker's checkout), PARK UNPROVEN (a `Parked` row whose patch
+   file is not found at the path given), RELEASE TAG (a row tagged for a released UAT, or a worker row
+   with no release tag), PLAN MISMATCH / PLAN STALE (Release plan blocks against the rows, main and the
+   release log), SECTION (a `## ` section outside the allowed set, or no `## Release plan`), and OLD
+   UPDATED (`Updated:` older than the file's last commit). Plus the status precheck when
+   `status.precheck` is set. "Update the status" is always the complete pass (`references/status-page.md`
+   §"Update the status" is a complete pass).
+6. **Check before ending a turn,** with the task bar (§Task bar step 3): did a worker's direction move
+   this turn? Then the queue file says so, reconciled.
+7. **Account switch.** The hand-over points at the queue file, and the next hub reads it at Resume
    (`references/state-and-switch.md`) and keeps it current.
-7. **Missing file** → create it at start-up from live state and the PMBook queues, commit it, and tell
+8. **Missing file** → create it at start-up from live state and the PMBook queues, commit it, and tell
    the user in ⚪ FYI.
 
 ## Testing: the hub sets the tier, and alone decides the entire suite
@@ -472,12 +528,19 @@ turn as a successful release, before the hub tells the user, it does all of thes
    `python -I scripts/status_release.py --hub <hub checkout> --html <page> [--name ...] [--from ...]`.
    It names and copies the page, prints its PDF, adds the release row, commits, publishes and pushes by
    the schedule (`references/status-page.md` §Deploy log). Never the row by hand.
-3. **The queue and the rulings line** as for any milestone.
+3. **The queue and the rulings line** as for any milestone. The queue reconcile for a release
+   (§Queue file step 3): that release's plan collapses to its one-line pointer, items waiting "after
+   UAT N" move forward, and `queue_check.py` reports nothing before the commit.
 4. **The report** to the user carries the script's last line, `DEPLOY LOG UPDATED: ...` or
    `DEPLOY LOG NOT UPDATED: <why>` (then in 🔴, with the fix). A release report without one of them is
    incomplete.
 
 Never edit a tracked file in the hub checkout while a release runs; do all of this after it ends.
+
+**Before a release, park what must not ship.** An in-hub worker's uncommitted work sits in the tree the
+release builds from. Before the release (or earlier, when a merge overlaps its files) the hub asks it to
+park that work (`references/merging.md` §Parking an in-hub worker), waits for "parked <patch path>",
+and after the release gives it the go to re-apply and commit.
 
 ## Raising and holding items
 

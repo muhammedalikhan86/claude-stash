@@ -40,6 +40,7 @@ dev-ports script and the run skill read; the hub reads it from there, never from
 | `release.command` | Optional. The release command, run from the hub checkout by `scripts/release_when_pushed.py`, with `{parts}` and `{env}` filled in, e.g. `pwsh -NoProfile -File deploy/release.ps1 -Parts {parts} -Environment {env} -Y`. Empty: the script refuses |
 | `release.precheck` | Optional. A command that must exit 0 before the release runs (e.g. a check that no stack is running) |
 | `release.environments` | Optional. The environments the script may release to; the first is the default. Default `["UAT"]`. Production only when `delegation` gives it to the hub |
+| `status.queueGate` | Optional, default `true`. The status hooks run `scripts/queue_check.py` before every publish and refuse to publish while it has findings ("STATUS NOT PUBLISHED", the failure marker). `false` turns the refusal off; the hub still runs the check before every queue commit |
 | `status.localServe` | Optional. `{ "port": 8791, "root": "<folder>", "noCache": true }`: one local copy of the site on a fixed port, kept up by `scripts/status_serve.py`. `root` defaults to `status.repo` |
 | `design.source` | Where the designer works (a URL), or empty |
 | `design.changeLogs` | Paths of the designer's change logs inside that source |
@@ -49,6 +50,7 @@ dev-ports script and the run skill read; the hub reads it from there, never from
 | `paths.hubOperations` | The hub operations file (`docs/sessions/knowledge/hub-operations.md`). May be gitignored |
 | `paths.rulingsLog` | `docs/hub/rulings.md`, committed so workers read it |
 | `paths.queue` | The queue file: the hub's current direction for every worker (`SKILL.md` §Queue file). Default `.claude/queue.md`, committed |
+| `paths.releases` | The release log (`docs/releases.md`, the default): one `## UAT <n> ...` entry per release, newest first, each with `Deployed <date> (<HH:MM>` and ``from commit `<sha>` ``. `queue_check.py` reads the latest released number from it; `status_release.py` reads the deploy time and commit |
 | `paths.parityBacklog` | `docs/<component>/parity-backlog.md` |
 | `paths.devEnvironment` | The file that holds green test counts and the known-red list, or empty |
 | `paths.screenshots` | Where browser screenshots go (gitignored) |
@@ -126,6 +128,7 @@ asks the user for them.
     "hubOperations": "docs/sessions/knowledge/hub-operations.md",
     "rulingsLog": "docs/hub/rulings.md",
     "queue": ".claude/queue.md",
+    "releases": "docs/releases.md",
     "parityBacklog": "docs/<component>/parity-backlog.md",
     "devEnvironment": "docs/dev-environment.md",
     "screenshots": "docs/design/screenshots"

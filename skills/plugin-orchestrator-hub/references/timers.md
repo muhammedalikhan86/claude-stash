@@ -25,8 +25,9 @@ time, the same clock the limit messages use.
 2. **One pass:** one `ListAgents`; merge whatever is ready; green counts; answer open questions; nudge any
    worker idle without a reason (with its next step); `.git/status-autopublish.failed` in the hub
    checkout (fix and republish first); `scripts/merge_probe.py` (CONFLICT or DOCS MOVED → tell that
-   worker to merge main in at its next safe point); `scripts/queue_check.py`, and the complete status
-   pass (`references/status-page.md`) in a helper when it finds anything; when
+   worker to merge main in at its next safe point); `scripts/queue_check.py`, and when it finds anything the queue reconcile
+   (`SKILL.md` §Queue file step 3) and the complete status pass (`references/status-page.md`) in a
+   helper, until it finds nothing; when
    `status.localServe` is set, `scripts/status_serve.py ensure`; `scripts/status_push.py` (it pushes only
    inside the schedule, and says nothing worth reporting when it holds); update the task bar and the
    queue file if anything moved. It is a fallback, not a poll.

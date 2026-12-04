@@ -12,11 +12,50 @@ merge goes to a background helper briefed with this file and the guardrails.
 2. A branch that carries an ungated commit (no Reviewer PASS for an item it touches). Its other commits
    wait with it.
 
+## Never abort, never reset
+
+The hub never runs `git merge --abort`, `git reset --merge`, `git reset` of any kind, `git rebase
+--abort` or `git checkout --` in the hub checkout. An abort resets the index and the working tree of
+every path the merge touched, and staged files of an in-hub worker have been wiped that way (they had to
+be rebuilt from blobs). Instead, the hub never starts a merge that can stop half-way:
+
+1. **Probe first, every time.** `python -I scripts/merge_probe.py --hub <hub checkout> --strict <worker>`
+   right before the merge. It prints CONFLICT (files that would conflict with main) and DIRTY OVERLAP
+   (files the merge would write that are uncommitted in the hub checkout), and exits 1 on either.
+2. **Merge only when both are clean.** A CONFLICT goes back to the worker: "merge main in, resolve,
+   re-send". A DIRTY OVERLAP goes to the session that owns those files: commit them, or park them
+   (§Parking an in-hub worker). The hub never resolves a conflict outside a ruled-exception file and
+   never aborts.
+3. **If a merge stops on a conflict anyway** (the tree moved between the probe and the merge): leave
+   it exactly as it is, touch nothing, and tell the user in 🔴 which paths conflict and whose dirty files
+   are in the tree. Only the user decides how to back it out.
+
+## Parking an in-hub worker
+
+An in-hub worker (`inHubCheckout: true`) has its uncommitted work in the hub checkout itself. When that
+work must not ship (a release is about to build from this tree) or a merge would write over it, the hub
+asks the worker to park it. The worker:
+
+1. stages **its own files only, by path** (`git add -- <its paths>`, new files included) and writes
+   them as a patch to its session scratchpad: `git diff --cached --binary -- <its paths> >
+   <scratchpad>/<item>-park.patch`;
+2. checks it will reverse cleanly: `git apply --check -R --index <patch>`;
+3. takes it out: `git apply -R --index <patch>` (index and files both back to HEAD for those paths;
+   never `git checkout --`, `git restore`, `git reset` or `git stash`);
+4. confirms those paths are clean (`git status --porcelain -- <its paths>` prints nothing);
+5. sends the hub "parked <full patch path>".
+
+The hub puts the full path in the worker's queue row (`Parked <path>`), and asks for the park before the
+release, or earlier as soon as a probe shows a DIRTY OVERLAP with its files. After the release or merge,
+the hub gives the go; the worker runs `git apply --check <patch>`, then `git apply <patch>`, re-checks,
+and commits as normal.
+
 ## Steps
 
 ```
-# 0. What is dirty here, and whose
+# 0. What is dirty here, and whose; and the probe (both must be clean to go on)
 git status --porcelain                     # every path you did not write this turn is someone else's
+python -I scripts/merge_probe.py --hub <hub checkout> --strict <worker>   # exit 1: CONFLICT or DIRTY OVERLAP
 
 # 1. Fetch (no -q: a quiet run has lost FETCH_HEAD before)
 git fetch <checkout> <branch>
@@ -28,8 +67,8 @@ git log --oneline <hash>..FETCH_HEAD                                # anything n
 # 2. Conflicts?
 git merge-tree --write-tree HEAD FETCH_HEAD >/dev/null; echo rc=$?     # 0 clean, 1 conflict
 
-# 3. What the merge really changes
-git merge-tree --write-tree --name-only HEAD FETCH_HEAD | tail -n +2
+# 3. What the merge really changes (the merged tree against HEAD)
+git diff --name-only HEAD "$(git merge-tree --write-tree HEAD FETCH_HEAD | head -n 1)"
 ```
 
 3b. **Merge the reported hash.** The fetched tip can be newer than the hash the worker reported (a
@@ -40,14 +79,16 @@ git merge-tree --write-tree --name-only HEAD FETCH_HEAD | tail -n +2
    `merge.ruledExceptions` entry. Anything else: stop, ask the worker why, and do not merge until it is
    explained or removed. (Use the merge-tree list, not a three-dot diff: once a branch has merged main
    back in, a three-dot diff lists main's own files too.)
-5. **Dirty-file check.** If any changed path is also dirty in the hub checkout (step 0), stop. The
-   merge would write over another session's work. Ask that session to commit first.
+5. **Dirty-file check.** If any changed path is also dirty in the hub checkout (step 0; the probe's
+   DIRTY OVERLAP), stop. The merge would write over another session's work. Ask that session to commit
+   or park first (§Parking an in-hub worker).
 6. **Merge.** History is linear on top of HEAD → `git merge --ff-only FETCH_HEAD`. Otherwise
    `git merge --no-ff FETCH_HEAD -m "Merge <component>: <item IDs>"`.
 7. **Conflict** (rc=1): only in a ruled-exception file, resolve as its reason says (e.g. take HEAD's
    version, re-apply only that component's change), `git add <that path>`, `git commit --no-edit`.
-   Anywhere else: do not merge. Send the worker the conflicting paths and tell it to merge
-   `hub.mainBranch` into its branch and resolve on its side (§Doc conflicts).
+   Anywhere else: do not start the merge. Send the worker the conflicting paths: "merge main in,
+   resolve, re-send" (§Doc conflicts). Never resolve it in the hub checkout, and never abort
+   (§Never abort, never reset).
 8. **Move main up** (when `hub.workBranch` ≠ `hub.mainBranch`): run `hub.fastForwardMain`. It fails if
    main is not an ancestor; then stop and tell the user.
 9. **After:** shared-docs warning (§Catching conflicts early, item 2), green counts (below), status patch (`references/status-page.md`), tell any worker waiting on
@@ -66,9 +107,11 @@ main, re-test, resend). Find it before the gates instead.
 
 1. **Probe.** `python -I scripts/merge_probe.py --hub <hub checkout> [<worker>]` fetches each worker's
    tip into `refs/probe/<short>` (no checkout touched) and reports ahead/behind, the files that would
-   conflict now, DOCS MOVED (main changed files under that worker's roots since it last took main) and
+   conflict now, DIRTY OVERLAP (files the merge would write that are uncommitted in the hub checkout),
+   DOCS MOVED (main changed files under that worker's roots since it last took main) and
    which workers share roots. Run it on every heartbeat, on every Integration announcement (for that
-   worker), and after every merge.
+   worker), after every merge, and with `--strict` right before every merge (§Never abort, never
+   reset).
 2. **Shared docs.** Two workers share docs when their `roots` overlap (two checkouts of one component)
    or hub.json `sharesDocsWith` says so. Right after a merge that touched a shared root, tell every other
    live worker sharing it: "main moved your docs (<files>): merge main in at your next safe point,

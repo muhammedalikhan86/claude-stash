@@ -4,7 +4,7 @@ description: The Hub role for a PLUGIN-BASED repository split across several che
 license: MIT
 metadata:
   author: https://github.com/mak100186
-  version: "0.22.1"
+  version: "0.23.0"
   domain: development-workflow
   triggers: be the hub, start the hub, launch the workers, hub mode, show the workers, worker picture, account switch, merge the workers, designer prompt
   role: coordinator
@@ -15,7 +15,7 @@ hooks:
     - matcher: "SendMessage"
       hooks:
         - type: command
-          command: "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Hub dispatch check: did this message give a worker work (a go, a group, a routed item, a job such as a sync)? Then its queue row must be written and committed in this same turn, before you reply. No row = not sent (SKILL.md, The hub loop).\"}}'"
+          command: "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Hub dispatch check: did this message give a worker work (a go, a group, a routed item, a job such as a sync)? Then its queue row must be written and committed in this same turn, before you reply: one scripts/queue_update.py call, go <worker> <ids> grp=<g> tier=<t>. No row = not sent (SKILL.md, The hub loop).\"}}'"
     - matcher: "Bash|PowerShell"
       hooks:
         - type: command
@@ -55,7 +55,8 @@ Read each only when its trigger occurs. They are part of this skill.
 | `scripts/status_release.py` | Right after every release, in the same turn: deploy-log page, PDF, row, publish (§After a release) |
 | `scripts/merge_probe.py` | Before every merge (`--strict`, with the dirty-tree overlap), every heartbeat, every Integration announcement, after every merge: conflicts, overlap with uncommitted files, moved docs (`references/merging.md`) |
 | `scripts/doc_conflicts.py` | A doc merge conflict (changelog, history, version numbers), for the hub or a worker (`references/merging.md` §Doc conflicts) |
-| `scripts/queue_check.py` | Before every queue commit, every heartbeat, and "update the status": every queue line against live state (PMBooks, checkouts, main, the release log); the status hooks refuse to publish while it has findings (§Queue file) |
+| `scripts/queue_update.py` | **Every queue change** ("queue: <event>"): applies the events, reconciles, checks, stamps, commits by path and follows the publish, in one step (§Queue file). Its tests: `python -m unittest discover -s tests` in the skill folder |
+| `scripts/queue_check.py` | Every heartbeat and "update the status", and inside every `queue_update.py` run: every queue line against live state (PMBooks, checkouts, main, the release log); the status hooks refuse to publish while it has findings (§Queue file) |
 
 ## Guardrails (hard rules, every turn)
 
@@ -167,12 +168,16 @@ direction moved, the queue file (§Queue file), reply to the worker
 in one line, and say nothing to the user unless the last column says so.
 
 **Every queue update is a reconcile, never an append** (§Queue file): the hub re-checks every line of
-the queue against live state and fixes or deletes what is stale before it adds the new fact.
+the queue against live state and fixes or deletes what is stale before it adds the new fact. **The hub
+makes every queue change with `scripts/queue_update.py`** ("queue: <event>", §Queue file step 0), never
+by hand and never through a hand-briefed helper: it does the reconcile, the check, the stamp and the
+commit in one step, and several events go in one call.
 
 **Every hand-out is a queue row, in the same turn.** Any message that gives a worker work — a go, a
 group, a routed item, a one-off job such as a designer sync — has its queue row written and committed in
 the same turn, before the reply. No row = not sent: a worker busy on a job with no row shows as idle on
-the status page. The skill's PostToolUse hook on `SendMessage` reminds the hub after every send; it is
+the status page. A go is one `queue_update.py` call ("go <worker> <ids> grp=<g> tier=<t>") in the same turn as the
+`SendMessage`. The skill's PostToolUse hook on `SendMessage` reminds the hub after every send; it is
 active from when this skill is invoked until `/clear` or `/resume`, so invoke the skill again after
 either.
 
@@ -306,6 +311,42 @@ PMBook and the checkouts, never from memory or a worker's message (`references/s
 records). The status page's points, the status site's queue page and the status repo's `queue.md` copy
 are built from the queue file and the PMBooks only, by the status hooks; nobody edits them by hand.
 
+0. **The command: "queue: <event>".** Every change goes through `scripts/queue_update.py`; the steps
+   below are what it does, and what a reader checks. One call, any number of events, one commit:
+
+   ```
+   python -I <skill>/scripts/queue_update.py --hub <hub checkout> [--dry-run] [--ruling "<text>"]
+       [--trailer "<session trailer>"]... "<event>" ["<event>" ...]
+   ```
+
+   | Event | Example |
+   |---|---|
+   | Go / group handed out (same turn as the SendMessage) | `"go ps2 OFA-F-351,OFA-F-363 grp=2 tier=affected release=20"`; a group queued next: `"ready ps2 ... grp=3"` |
+   | Stage change | `"building ps OFA-F-353"`, `"review ps"`, `"gate ps"`, `"integration ps2 since=13:23"`, `"built ps OFA-F-353 sha=a1b2c3d"` |
+   | Merged | `"merged ps2 OFA-F-351,OFA-F-363 sha=a121e3306"` |
+   | Merge blocked | `"blocked advisor reason=conflict detail='apps/x.ts'"`, `reason=dirty` |
+   | Item raised / split / resized / renumbered / withdrawn / closed | `"raise ps OFA-F-375 item='...' release=Later"`, `"split OFA-F-11 into=OFA-F-20,OFA-F-21"`, `"resize OFA-F-12"`, `"renumber X to=Y"`, `"withdraw OFA-F-13"`, `"close REL-038"` |
+   | Rebalance / release move | `"move OFA-F-11 to=ps2"`, `"retag OFA-F-11 release='UAT 21'"` |
+   | Held / released | `"hold OFA-F-347 reason='...'"`, `"unhold OFA-F-347 reason='...'"` |
+   | Designer rows, hub items, Go-live | `"design row=O106 item='...' for=ps"` (`state=done` removes it), `"hub add text='...'"`, `"hub done match='full run'"`, row events with the worker `go-live` |
+   | A ruling in the same commit | `--ruling "<rule>. Items: <IDs>."` (appended to `paths.rulingsLog`) |
+   | Nothing new: reconcile and restamp | `"check"` |
+
+   `--help` lists every key. What it enforces: the reconcile (queue_check's mechanical findings are
+   fixed in place: STALE and merged rows leave, sizes follow the PMBook, plan IDs on main move to On
+   main, waits on a released UAT go, "building" with nothing in the checkout becomes "go given"); no Done
+   lines; the section order; every owner name it writes in `docs/hub/status-plan.json` `backlog.owners`
+   (and a public wording for a new leftovers row); `queue_check.py` at 0 to fix, else nothing is
+   written (exit 1, findings printed); the `Updated:` stamp from the clock right before the commit;
+   commit by path only, with the session's trailers; one writer at a time (`.git/queue-update.lock`); no
+   commit while a merge is open ("retry after the merge"); a target file someone else left uncommitted
+   is refused, never folded in; and after the commit the status publish's result (a failure is shown,
+   and re-run with `status_hooks.py run --force` when the queue is not the cause). It never stashes,
+   resets, restores, checks out or pushes. `--dry-run` prints the diff and the check, and writes nothing.
+   A pointer it writes is built from the `>>` rows; pass `pointer="..."` on the event for a richer one.
+   Hand edits are for what no event covers (prose in the Hub list, say); then commit with `"check"`
+   and `--take-queue-edits`.
+
 1. **Shape.** Only these `## ` sections, in this order; anything else is moved into one of them or
    deleted (no side lists such as "Runbook notes": each point is a row, or it is gone):
    - A title, one line on what the file is, and `Updated: <date time>` (the project's own date rule
@@ -359,9 +400,11 @@ are built from the queue file and the PMBooks only, by the status hooks; nobody 
       - a finished job (a sync, a stack window, a check) removes its row.
    4. **Then** add the new fact. Adding is the last step, never the only one.
    5. `python -I scripts/queue_check.py --hub <hub checkout>` must report **no findings** (BUILT rows,
-      shown as "waiting merge", are the only lines allowed). Fix and re-run until it does.
+      shown as "waiting merge", are the only lines allowed). Fix and re-run until it does
+      (`queue_update.py` runs it, fixes the mechanical findings and refuses the commit on the rest).
    The heartbeat runs the same pass (`references/timers.md` §Heartbeat).
-4. **Commit it** by path only, in the hub's normal flow (commit on `hub.workBranch`, fast-forward main).
+4. **Commit it** by path only, in the hub's normal flow (commit on `hub.workBranch`, fast-forward main;
+   `queue_update.py` commits on `hub.workBranch` and refuses any other branch).
    Small commits are fine: `docs(hub): queue, <what moved>`. The status hooks (Start-up step 10) then
    refresh the status site by themselves, and **refuse to publish while `queue_check.py` has findings**
    ("STATUS NOT PUBLISHED" at the commit, then the failure marker that the PostToolUse hook keeps in the

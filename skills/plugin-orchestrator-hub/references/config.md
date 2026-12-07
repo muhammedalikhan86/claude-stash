@@ -41,6 +41,7 @@ dev-ports script and the run skill read; the hub reads it from there, never from
 | `release.precheck` | Optional. A command that must exit 0 before the release runs (e.g. a check that no stack is running) |
 | `release.environments` | Optional. The environments the script may release to; the first is the default. Default `["UAT"]`. Production only when `delegation` gives it to the hub |
 | `status.queueGate` | Optional, default `true`. The status hooks run `scripts/queue_check.py` before every publish and refuse to publish while it has findings ("STATUS NOT PUBLISHED", the failure marker). `false` turns the refusal off; the hub still runs the check before every queue commit |
+| `status.planFile` | Optional, default `docs/hub/status-plan.json`. `queue_update.py` checks every owner name it writes (queue Status prefixes, `docs/leftovers.md` Owner cells) against its `backlog.owners`, and a new leftovers row's public wording against `backlog.items`, the same checks the status publish makes. No file: the checks are skipped |
 | `status.localServe` | Optional. `{ "port": 8791, "root": "<folder>", "noCache": true }`: one local copy of the site on a fixed port, kept up by `scripts/status_serve.py`. `root` defaults to `status.repo` |
 | `design.source` | Where the designer works (a URL), or empty |
 | `design.changeLogs` | Paths of the designer's change logs inside that source |

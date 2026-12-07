@@ -2,7 +2,10 @@
 Writes nothing.
 
 usage:
-    python -I queue_check.py --hub <hub checkout> [--queue <file>] [--no-precheck]
+    python -I queue_check.py --hub <hub checkout> [--queue <file>] [--no-precheck] [--json <out file>]
+
+--json writes every finding as JSON too ({"findings": [{kind, where, msg, id?, line?, ...}], "built": n}),
+for queue_update.py, which fixes the mechanical ones itself.
 
 The queue file is derived from live state; this lists every line whose claim live state does not prove.
 Live state is: every PMBook of every component (hub.json components[].statusPmbooks, else pmbook, plus
@@ -225,18 +228,12 @@ def porcelain(cwd, roots=None):
     return [l[3:].split(' -> ')[-1].strip('"') for l in out.splitlines() if len(l) > 3]
 
 
-def main():
-    a = sys.argv[1:]
-    if '--hub' not in a:
-        sys.exit(__doc__)
-    hub = os.path.abspath(a[a.index('--hub') + 1])
-    cfg = json.load(open(os.path.join(hub, '.claude', 'hub.json'), encoding='utf-8'))
-    qrel = cfg.get('paths', {}).get('queue') or '.claude/queue.md'
-    qpath = a[a.index('--queue') + 1] if '--queue' in a else os.path.join(hub, qrel)
+def live_state(hub, cfg):
+    """(on_main, on_branch, all_books): id -> (state, size, file) on hub.mainBranch, and on every checkout's
+    HEAD, branch tip and uncommitted PMBook files."""
     main_rev = cfg.get('hub', {}).get('mainBranch', 'main')
     excl = set(cfg.get('status', {}).get('excludeComponents', []))
     comps = cfg['components']
-
     on_main, on_branch = {}, {}
     all_books = []
     for c in comps:
@@ -267,6 +264,22 @@ def main():
         for rid, v in (items(co, None, dirty) if dirty else {}).items():
             if v[0] != 'open' or rid not in on_branch:
                 on_branch[rid] = v
+    return on_main, on_branch, all_books
+
+
+def main():
+    a = sys.argv[1:]
+    if '--hub' not in a:
+        sys.exit(__doc__)
+    hub = os.path.abspath(a[a.index('--hub') + 1])
+    cfg = json.load(open(os.path.join(hub, '.claude', 'hub.json'), encoding='utf-8'))
+    qrel = cfg.get('paths', {}).get('queue') or '.claude/queue.md'
+    qpath = a[a.index('--queue') + 1] if '--queue' in a else os.path.join(hub, qrel)
+    main_rev = cfg.get('hub', {}).get('mainBranch', 'main')
+    excl = set(cfg.get('status', {}).get('excludeComponents', []))
+    comps = cfg['components']
+
+    on_main, on_branch, all_books = live_state(hub, cfg)
     known = set(on_main) | set(on_branch)
     _, merges = git(hub, 'log', '--merges', '--format=%B', '-n', '5000', main_rev)
     merged_ids = set(ids_in(merges, known))
@@ -282,11 +295,13 @@ def main():
     sections, rows, blocks = parse(text)
     released, rel_path = released_uat(hub, cfg)
     problems = built = 0
+    found = []
 
-    def find(kind, where, msg):
+    def find(kind, where, msg, **extra):
         nonlocal problems
         print(f'{kind:<18} {where}: {msg}')
         problems += 1
+        found.append({'kind': kind, 'where': where, 'msg': msg, **extra})
 
     # --- item rows against the PMBooks (as before)
     named = set()
@@ -310,7 +325,8 @@ def main():
                                                  'or say "PMBook row with the code" in its Status when it is raised at build')
             continue
         if m and m[0] != 'open':
-            find('STALE', f'{rid} ({sec})', f'{m[0]} on {main_rev} ({m[2]}); remove the row')
+            find('STALE', f'{rid} ({sec})', f'{m[0]} on {main_rev} ({m[2]}); remove the row', id=rid, line=row['_line'],
+                 state=m[0])
             continue
         if b and b[0] != 'open':
             print(f'{"BUILT":<18} {rid} ({sec}): {b[0]} on its branch, not merged; "waiting merge" at most')
@@ -318,11 +334,17 @@ def main():
         src = m or b
         qs = pp.size_of(row.get('size', ''))
         if src[1] is not None and qs is not None and qs != src[1]:
-            find('SIZE', f'{rid} ({sec})', f'queue {qs:g}, PMBook {src[1]:g}')
+            find('SIZE', f'{rid} ({sec})', f'queue {qs:g}, PMBook {src[1]:g}', id=rid, line=row['_line'], size=src[1])
+    # A row deleted from a PMBook in the hub checkout, not yet committed (a leftovers.md row closed in the
+    # same commit as its queue row), is not unqueued.
+    hub_dirty = [b for b in all_books if b in set(porcelain(hub, all_books))]
+    hub_work = items(hub, None, hub_dirty) if hub_dirty else {}
     for rid, (state, size, f) in sorted(on_main.items()):
         b = on_branch.get(rid)
+        if f in hub_dirty and rid not in hub_work:
+            continue
         if state == 'open' and rid not in named and not (b and b[0] != 'open'):
-            find('UNQUEUED', f'{rid} ({f})', 'open in its PMBook, no queue row')
+            find('UNQUEUED', f'{rid} ({f})', 'open in its PMBook, no queue row', id=rid, size=size, pmbook=f)
 
     # --- shape
     titles = [t for _, t in sections]
@@ -349,7 +371,7 @@ def main():
             for w in WAIT_RE.finditer(line):
                 if int(w.group(1)) <= released:
                     find('STALE WAIT', f'line {n}', f'"{w.group(0)}": UAT {released} is released ({rel_path}); '
-                                                    'move it forward or drop the wait')
+                                                    'move it forward or drop the wait', line=n, text=w.group(0))
     else:
         print(f'note: no "## UAT <n>" entry in {rel_path}; release checks skipped')
 
@@ -371,7 +393,8 @@ def main():
                 if kind == 'main' and not is_on_main(rid):
                     find('PLAN MISMATCH', f'Release plan line {n}', f'{rid} is listed On main but is not on {main_rev}')
                 elif kind != 'main' and is_on_main(rid):
-                    find('PLAN STALE', f'Release plan line {n}', f'{rid} is on {main_rev}: move it to "On main"')
+                    find('PLAN STALE', f'Release plan line {n}', f'{rid} is on {main_rev}: move it to "On main"',
+                         id=rid, line=n, onmain=True)
                 elif kind != 'main' and rid not in named:
                     find('PLAN MISMATCH', f'Release plan line {n}', f'{rid} has no queue row and is not on {main_rev}')
 
@@ -400,16 +423,18 @@ def main():
         low = status.lower()
         co = os.path.normpath(os.path.join(hub, c.get('checkout', '.')))
         if re.match(r'\W*merged\b', low):
-            find('MERGED BUT LISTED', where, 'a merged item leaves the worker table (list it On main in the Release plan)')
+            find('MERGED BUT LISTED', where, 'a merged item leaves the worker table (list it On main in the Release plan)',
+                 line=row['_line'], ids=ids)
         if ids and all(is_on_main(r) for r in ids) and re.search(r'\b(building|ready|built)\b', low):
             find('STALE STATE', where, f'{", ".join(ids)} is on {main_rev} but the row says '
-                                       f'"{re.search(r"(?i)building|ready|built", status).group(0)}"')
+                                       f'"{re.search(r"(?i)building|ready|built", status).group(0)}"',
+                 line=row['_line'], ids=ids, onmain=True)
         for sha in re.findall(r'(?i)\bready\s+([0-9a-f]{7,40})\b', status):
             if git(co, 'cat-file', '-e', f'{sha}^{{commit}}')[0]:
                 find('READY SHA MISSING', where, f'{sha} is not in {co}')
             elif not git(hub, 'cat-file', '-e', f'{sha}^{{commit}}')[0] and \
                     not git(hub, 'merge-base', '--is-ancestor', sha, main_rev)[0]:
-                find('MERGED BUT LISTED', where, f'Ready {sha} is already on {main_rev}')
+                find('MERGED BUT LISTED', where, f'Ready {sha} is already on {main_rev}', line=row['_line'], ids=ids)
         if re.search(r'\bbuilding\b', low):
             if c['name'] not in probe:
                 dirty = porcelain(co, c.get('roots') if c.get('inHubCheckout') else None)
@@ -423,7 +448,7 @@ def main():
             d, ah = probe[c['name']]
             if not d and not ah:
                 find('STALE STATE', where, f'says Building, but {co} has no unmerged commit and no uncommitted file '
-                                           'under its roots')
+                                           'under its roots', line=row['_line'], building=True)
         pats = re.findall(r'[^\s,;()`"\']+\.patch\b', status)
         if re.search(r'\bparked\b', low) and (pats or c.get('inHubCheckout')) and \
                 not re.search(r'\bparked\s+[0-9a-f]{7,40}\b', low):
@@ -448,8 +473,12 @@ def main():
             print('PRECHECK  the status publish would fail:')
             print('\n'.join('          ' + l for l in (r.stdout + r.stderr).strip().splitlines()[-12:]))
             problems += 1
+            found.append({'kind': 'PRECHECK', 'where': 'status.precheck', 'msg': (r.stdout + r.stderr).strip()[-2000:]})
         else:
             print('precheck passed (status.precheck)')
+    if '--json' in a:
+        with open(a[a.index('--json') + 1], 'w', encoding='utf-8') as f:
+            json.dump({'findings': found, 'built': built, 'rows': len(rows)}, f)
     sys.exit(1 if problems else 0)
 
 

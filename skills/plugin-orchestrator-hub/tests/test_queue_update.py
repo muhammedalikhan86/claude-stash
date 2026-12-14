@@ -438,8 +438,10 @@ class Events(Fixture):
         self.assertNotIn('O106', self.queue())
 
     def test_hub_items(self):
-        self.ok('hub add text="Deploy UAT 20 tonight."')
-        self.assertIn('3. Deploy UAT 20 tonight.', self.section('Hub'))
+        for removed in ('hub add text="Deploy UAT 20 tonight."', 'hub edit match="full run" text="x"'):
+            rc, out = self.run_update(removed)
+            self.assertEqual(rc, 2)
+            self.assertIn('removed', out)
         self.ok('hub done match="full run"')
         self.assertNotIn('full run', self.section('Hub'))
         rc, out = self.run_update('hub done match="nothing like this"')
@@ -458,7 +460,7 @@ class Events(Fixture):
 
     def test_several_events_one_commit(self):
         before = int(self.g('rev-list', '--count', 'HEAD'))
-        self.ok('hold OFA-F-12 reason="x"', 'go ps OFA-F-13 grp=4 release=20', 'hub add text="One more."')
+        self.ok('hold OFA-F-12 reason="x"', 'go ps OFA-F-13 grp=4 release=20', 'hub done match="full run"')
         self.assertEqual(int(self.g('rev-list', '--count', 'HEAD')), before + 1)
         self.committed_clean()
 

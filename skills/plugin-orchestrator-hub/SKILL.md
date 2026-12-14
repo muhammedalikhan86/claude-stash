@@ -330,7 +330,7 @@ are built from the queue file and the PMBooks only, by the status hooks; nobody 
    | Item raised / split / resized / renumbered / withdrawn / closed | `"raise ps OFA-F-375 item='...' release=Later"`, `"split OFA-F-11 into=OFA-F-20,OFA-F-21"`, `"resize OFA-F-12"`, `"renumber X to=Y"`, `"withdraw OFA-F-13"`, `"close REL-038"` |
    | Rebalance / release move | `"move OFA-F-11 to=ps2"`, `"retag OFA-F-11 release='UAT 21'"` |
    | Held / released | `"hold OFA-F-347 reason='...'"`, `"unhold OFA-F-347 reason='...'"` |
-   | Designer rows, hub items, Go-live | `"design row=O106 item='...' for=ps"` (`state=done` removes it), `"hub add text='...'"`, `"hub done match='full run'"`, row events with the worker `go-live` |
+   | Designer rows, hub items, Go-live | `"design row=O106 item='...' for=ps"` (`state=done` removes it), `"hub done match='full run'"` (no hub add/edit: Hub rows are edited by hand as table rows, then `"check"` with `--take-queue-edits`), row events with the worker `go-live` |
    | A ruling in the same commit | `--ruling "<rule>. Items: <IDs>."` (appended to `paths.rulingsLog`) |
    | Nothing new: reconcile and restamp | `"check"` |
 

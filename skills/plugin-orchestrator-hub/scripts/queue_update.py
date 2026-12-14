@@ -32,7 +32,7 @@ Events (the hub says "queue: <event>"):
   retag <ids> release="UAT 21"|Later|Wishlist      moves the release tag and block, drops "after UAT n".
   hold <ids> reason="..."  |  unhold <ids> reason="..."
   design row=<O106> [item="..."] [for=<worker>] [state=open|done]   (done = the row leaves)
-  hub add text="..." [under="On hold"]  |  hub done match="<text>"  |  hub edit match="<text>" text="..."
+  hub done match="<text>"   (hub add/edit are removed: edit the ## Hub table rows by hand, then "check" --take-queue-edits)
   owner <REL id> owner=<name>       the Owner cell of a docs/leftovers.md row.
   check                             no change: reconcile, check, restamp and commit only.
   Go-live rows take the same row events with the worker "go-live".
@@ -1121,22 +1121,12 @@ def ev_design(ctx, ev):
 def ev_hub(ctx, ev):
     d = ctx.doc
     action = (ev.words[0].lower() if ev.words else ev.kv.get('action', '')).strip()
-    if action == 'add':
-        text = ev.kv.get('text')
-        if not text:
-            raise EventError(f'"{ev.text}": text="..."')
-        start, end = d.hub_region(ev.kv.get('under'))
-        nums = [(i, int(m.group(1))) for i in range(start, end) for m in [re.match(r'^(\d+)\.\s', d.lines[i])] if m]
-        if nums:
-            d.lines.insert(nums[-1][0] + 1, f'{nums[-1][1] + 1}. {text}')
-        else:
-            at = end
-            while at > start and not d.lines[at - 1].strip():
-                at -= 1
-            d.lines[at:at] = ['', f'1. {text}'] if at > start and d.lines[at - 1].strip() else [f'1. {text}']
-        ctx.summary.append('hub item added')
-        return
-    if action in ('done', 'remove', 'edit'):
+    if action in ('add', 'edit'):
+        # Removed 2026-12-14: both wrote bare lines (a numbered list, a row without its pipes) and broke
+        # the Hub table on the status site. Hub rows are edited by hand; commit with "check".
+        raise EventError(f'hub {action} is removed: edit the ## Hub table by hand (| n | Item | Owner | Status |), '
+                         'then run "check" with --take-queue-edits')
+    if action in ('done', 'remove'):
         match = ev.kv.get('match')
         if not match:
             raise EventError(f'"{ev.text}": match="<words in the line>"')
@@ -1145,14 +1135,10 @@ def ev_hub(ctx, ev):
         if len(hits) != 1:
             raise EventError(f'hub {action}: "{match}" matches {len(hits)} lines in ## Hub; make it match one')
         i = hits[0]
-        if action == 'edit':
-            m = re.match(r'^(\s*(?:\d+\.|[-*])\s+)', d.lines[i])
-            d.lines[i] = (m.group(1) if m else '') + ev.kv['text']
-        else:
-            del d.lines[i]
-        ctx.summary.append(f'hub item {"edited" if action == "edit" else "done"}')
+        del d.lines[i]
+        ctx.summary.append('hub item done')
         return
-    raise EventError(f'"{ev.text}": hub add|done|edit')
+    raise EventError(f'"{ev.text}": hub done match="<text>" (hub add/edit are removed: edit the table by hand)')
 
 
 # --- docs/leftovers.md

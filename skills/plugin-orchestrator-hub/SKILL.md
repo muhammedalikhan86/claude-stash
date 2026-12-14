@@ -147,8 +147,10 @@ Read each only when its trigger occurs. They are part of this skill.
    shows in `ListAgents` once its window clears any trust or sign-in prompt. Tell the user: "clear any
    prompt in each new window, then say **workers up**." On "workers up", `ListAgents` once; any worker
    still missing is named back to the user. Never brief a worker that is not listed, and never poll.
-8. **Brief each worker** in one message: "I am the hub (`<session name>`). Send me every question, gate
-   and issue; send a default with each question and keep working. Your queue: <groups>. Next: <step>."
+8. **Brief each worker** in one message: "I am the hub (`<session name>`). You are a worker and talk to
+   the hub only, to get directions. Never ask the user anything in your own window: every question, gate,
+   approval and issue comes to me, with a default, and you keep working. Use only permitted commands: one
+   that prompts blocks the run. Your queue: <groups>. Next: <step>."
    Subscribe to its idle notice (`notify_when_idle: true`). Then send the task bar (§Task bar).
 9. **Timers.** Follow `references/timers.md` §Start-up, Resume: `CronList` first, then the heartbeat from
    `watch.heartbeatCron` (never from a note), any open designer-log check, `watch.nightlyCron` if set,

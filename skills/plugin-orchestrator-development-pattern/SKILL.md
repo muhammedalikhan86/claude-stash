@@ -178,8 +178,12 @@ instead; it is never a bug. A new conversation starts back at the high bar.
 When the repo has `.claude/hub.json` and a live hub session (`hub.sessionName`), this session is a
 **worker** driven by the `plugin-orchestrator-hub` skill:
 
-1. **Questions, gates and issues go to the hub**, never to the user in this session. Each question carries
-   the default you would pick; keep working on the default (or on other items) while you wait.
+1. **You talk to the hub only, and only for directions.** Questions, gates, approvals and issues go to the
+   hub, never to the user in this session: no question, button or approval ask in this window, ever (the
+   user answers only in the hub's window). Each question carries the default you would pick; keep working
+   on the default (or on other items) while you wait. **Use only commands that are permitted here**: a
+   command that would raise a permission prompt blocks the run, because nobody watches this window. Swap
+   it for a permitted one, or send it to the hub with a default; never leave it waiting on a prompt.
 2. **Any issue found mid-build** goes to the hub before you raise or take it on. The hub rules it
    functional (an item, ahead of queued features), UI-only (a line in the parity backlog, no item) or
    not recorded.
